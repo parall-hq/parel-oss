@@ -1,4 +1,9 @@
-import { definePlugin, type ToolContentRef, type ToolOutput } from "@parel/plugin-sdk";
+import {
+	definePlugin,
+	type LifecycleEvent,
+	type ToolContentRef,
+	type ToolOutput,
+} from "@parel/plugin-sdk";
 import { WORKSPACE_CAPABILITY, type WorkspaceCapability } from "@parel/workspace";
 
 export interface ProcessHandle {
@@ -41,6 +46,12 @@ interface ProcessIdParams {
 }
 
 const DEFAULT_TAIL_BYTES = 32 * 1024;
+
+// The hook is registered by its name, not by reading `LifecycleEvent.SessionStop` at
+// runtime: the host bundles one copy of each package per plugin graph, so next to a
+// plugin that pins an older @parel/plugin-sdk (from before `session:stop`) this plugin
+// gets that copy, the constant is undefined, and the hook would never run.
+const SESSION_STOP = "session:stop" satisfies typeof LifecycleEvent.SessionStop;
 
 function numericParam(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : undefined;
@@ -204,5 +215,22 @@ export default definePlugin({
 					: `Process ${processId} was not running.`;
 			},
 		);
+
+		// A stop request stops everything the agent has running in its process
+		// table — including a long foreground command a sandbox promoted to the
+		// background — not only what the cut-off turn started.
+		ctx.hook(SESSION_STOP, async () => {
+			const running = (await processes.list()).filter((process) => process.status === "running");
+			const results = await Promise.allSettled(
+				running.map((process) => processes.stop(process.id)),
+			);
+			results.forEach((result, index) => {
+				if (result.status === "rejected") {
+					const message =
+						result.reason instanceof Error ? result.reason.message : String(result.reason);
+					ctx.log.warn(`Failed to stop process ${running[index]?.id} on session stop: ${message}`);
+				}
+			});
+		});
 	},
 });

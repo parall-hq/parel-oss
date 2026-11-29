@@ -1,5 +1,23 @@
 # @parel/process-tools
 
+## 0.2.1
+
+### Patch Changes
+
+- b0d26b8: The `session:stop` hook now registers by its name. A plugin graph holds one copy of each package, so next to a plugin that pins an older `@parel/plugin-sdk` the `LifecycleEvent.SessionStop` constant was undefined and the hook never ran: running processes kept running after a stop.
+
+## 0.2.0
+
+### Minor Changes
+
+- 2941915: Add the `session:stop` lifecycle event: someone asked the session to stop everything it is doing (`POST /sessions/{id}/stop`); the session lives on. `@parel/process-tools` handles it by stopping every running process it lists. The channel `turn_failed` agent event gains an optional `code` (`turn_stopped`, `session_terminated`).
+
+### Patch Changes
+
+- Updated dependencies [2941915]
+  - @parel/plugin-sdk@0.19.0
+  - @parel/workspace@0.2.14
+
 ## 0.1.25
 
 ### Patch Changes
