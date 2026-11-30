@@ -268,7 +268,7 @@ created the first time it is used. Keys are lowercase letters, digits, and
 
 | Method | Path | Body | Description |
 | --- | --- | --- | --- |
-| `GET` | `/agents/{idOrName}/instances` | query | List instances with session counts and cost, oldest first. Without `limit` the answer is every instance, `main` included. Query: `limit` (≤ 500) and `offset` page through them; a page includes `main` only once `main` exists as a row, or when the first page holds the whole list. |
+| `GET` | `/agents/{idOrName}/instances` | query | List instances with session counts and cost: `main` first while it has no row of its own, then the rest oldest first. Without `limit` you get all of them. Query: `limit` and `offset` page through that same list, so a page shorter than `limit` is the last one. |
 | `GET` | `/agents/{idOrName}/instances/{key}` | none | Get one instance with its own vars (`vars_json`) and generation. |
 | `PATCH` | `/agents/{idOrName}/instances/{key}` | `{ "tracking": "pinned", "version": "v3" }` \| `{ "tracking": "live" }` and/or `{ "vars": { ... } }` | Create or update one instance: pin it to a version or let it follow the live one, and/or replace its vars (full object). |
 | `PATCH` | `/agents/{idOrName}/instances` | `[{ "key": "...", "vars"?: { ... }, "tracking"?: "...", "version"?: "..." }]` (≤ 500 items, keys unique) | Batch form of the single-key `PATCH` with identical per-item semantics. Returns `{ ok, results: [{ key, ok, instance } \| { key, ok: false, error }] }` in input order; invalid items are skipped, the rest applied; replaying the same body is safe. |
