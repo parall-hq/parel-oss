@@ -45,7 +45,7 @@ Reasoning visibility is provider-dependent. PAREL stores exposed reasoning in `r
 
 `providerArtifacts` preserve provider-specific replay material without leaking provider-specific shape into the core transcript.
 
-Examples include Anthropic thinking signatures, redacted thinking blocks, and OpenAI Responses reasoning item identifiers.
+Examples include Anthropic thinking signatures, redacted thinking blocks, OpenAI Responses reasoning items and item identifiers, and OpenRouter `reasoning_details` arrays. What is sent back, and to which models, is defined in [reasoning replay](model-calls.md#reasoning-replay).
 
 `requiredForReplay` tells SDKs and exporters whether removing the artifact may make exact replay impossible.
 
@@ -67,4 +67,6 @@ Providers differ in how they expose thinking:
 - Some expose no reasoning block at all.
 
 PAREL normalizes all visible reasoning into `reasoning` parts. It keeps provider-specific replay data in `providerArtifacts`. Clients should render `reasoning` parts based on `visibility`, not based on provider name.
+
+A `reasoning` part is never sent back to a model as text. Only its provider artifacts go back, in their native form ([reasoning replay](model-calls.md#reasoning-replay)).
 

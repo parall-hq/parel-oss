@@ -115,6 +115,45 @@ older models that require it. Manual thinking must fit below the
 a request. Provider configuration changes follow normal immutable agent
 versioning; existing pinned sessions are not rewritten.
 
+### Reasoning replay
+
+Reasoning text in `reasoning` parts is for people. PAREL never sends it to a
+model as content, neither to the model that wrote it nor to another one: a model
+that reads earlier thoughts back as conversation can start writing its own into
+its replies.
+
+What a model needs back is its provider's own reasoning state. PAREL keeps it
+as [provider artifacts](message-parts.md#provider-artifacts), verbatim, complete
+and in order, and returns it only in the field it came from:
+
+| Artifact (`provider` / `artifactType`) | Comes from | Sent back as | Sent to |
+| --- | --- | --- | --- |
+| `anthropic` / `anthropic_thinking_signature` | Anthropic Messages | The `thinking` block it came with | Any Anthropic Messages request (`same_provider`) |
+| `anthropic` / `anthropic_redacted_thinking` | Anthropic Messages | The `redacted_thinking` block | Any Anthropic Messages request (`same_provider`) |
+| `openai` / `openai_reasoning_item` | Responses | The reasoning item, unchanged | Any Responses request (`same_provider`) |
+| `openai` / `openai_response_item_id` | Responses | The item's `id` | Any Responses request (`same_provider`) |
+| `openrouter` / `openrouter_reasoning_details` | Chat Completions that return `reasoning_details` (OpenRouter) | `reasoning_details` on that assistant message | The same endpoint and model only (`same_provider_model`) |
+
+- Anthropic and OpenAI document that their APIs drop reasoning state the target
+  model cannot use, so that state goes to every request of the same API,
+  including after a model switch.
+- A translating gateway cannot say what its upstream does with another model's
+  state, so OpenRouter's stays with the endpoint and model that produced it.
+  Only formats verified end to end are kept; currently Gemini's
+  (`format: google-gemini-v1`), which carries its thought signatures.
+- Reasoning without state that may go to the request (another provider's, or a
+  stream cut before its signature arrived) is left out. An assistant message
+  left with nothing else to send is left out entirely.
+- `replayScope` on a stored artifact records this rule for exporters. The
+  runtime applies the current rule to stored data.
+- When a provider rejects replayed state (HTTP 400 naming a signature, before
+  any output), the request is sent once more without any reasoning state and
+  the runtime logs it, so the session continues and only that request's
+  reasoning starts over.
+
+Leaving state out changes only the request being sent; the transcript keeps
+everything.
+
 
 ## Prompt cache
 
