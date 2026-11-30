@@ -268,7 +268,7 @@ created the first time it is used. Keys are lowercase letters, digits, and
 
 | Method | Path | Body | Description |
 | --- | --- | --- | --- |
-| `GET` | `/agents/{idOrName}/instances` | none | List instances (`main` included) with session counts and cost. |
+| `GET` | `/agents/{idOrName}/instances` | query | List instances with session counts and cost, oldest first. Without `limit` the answer is every instance, `main` included. Query: `limit` (≤ 500) and `offset` page through them; a page includes `main` only once `main` exists as a row, or when the first page holds the whole list. |
 | `GET` | `/agents/{idOrName}/instances/{key}` | none | Get one instance with its own vars (`vars_json`) and generation. |
 | `PATCH` | `/agents/{idOrName}/instances/{key}` | `{ "tracking": "pinned", "version": "v3" }` \| `{ "tracking": "live" }` and/or `{ "vars": { ... } }` | Create or update one instance: pin it to a version or let it follow the live one, and/or replace its vars (full object). |
 | `PATCH` | `/agents/{idOrName}/instances` | `[{ "key": "...", "vars"?: { ... }, "tracking"?: "...", "version"?: "..." }]` (≤ 500 items, keys unique) | Batch form of the single-key `PATCH` with identical per-item semantics. Returns `{ ok, results: [{ key, ok, instance } \| { key, ok: false, error }] }` in input order; invalid items are skipped, the rest applied; replaying the same body is safe. |
@@ -996,7 +996,7 @@ need an Admin key.
 
 | Method | Path | Body | Description |
 | --- | --- | --- | --- |
-| `GET` | `/billing/summary` | none | Token and estimated model cost totals, by agent, by model, and by day. |
+| `GET` | `/billing/summary` | query | Token and estimated model cost totals, by agent, by model, and by day. Query: `window` = `1h`, `6h`, `24h`, `7d`, `30d`, or `all` (default). All time lists the 30 newest days; a window lists every day it covers. The answer repeats `window`; an unknown value returns `400 invalid_request`. |
 | `GET` | `/billing/usage` | query | Model call records, newest first. Query: `limit` (≤ 200), `offset`, `session_id` (only that session's records). |
 | `GET` | `/billing/plan` | none | Plan and this month's metered usage: `plan`, `status`, `month`, `steps`, `connectionDays`, `usageUsd`, `includedSteps`, `includedUsd`, `overageUsd`, `spendCapUsd`, `limitReached`. |
 | `PUT` | `/billing/spend-cap` | `{ "usd": 20 }` | Set the monthly overage cap of a paid plan (0 to 10000). Hobby and Pro only. |
