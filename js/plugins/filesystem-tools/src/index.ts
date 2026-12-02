@@ -1,13 +1,38 @@
 import { definePlugin, type ToolOutput } from "@parel/plugin-sdk";
 import { WORKSPACE_CAPABILITY, type WorkspaceCapability } from "@parel/workspace";
+import { detectBinaryText, formatBinaryRefusal } from "./binary-guard.js";
+import {
+	base64RawBytes,
+	detectActualMediaType,
+	isValidBase64,
+	parseImageDimensions,
+} from "./image-header.js";
+import {
+	createSemaphore,
+	HARD_MAX_IMAGE_DIMENSION_PX,
+	MAX_CONCURRENT_RESIZES,
+	MAX_INLINE_IMAGE_BYTES,
+	MAX_RESIZE_INPUT_BYTES,
+	type OptionalSandboxCapability,
+	SOFT_MAX_IMAGE_DIMENSION_PX,
+	tryResizeImageInSandbox,
+} from "./image-resize.js";
+
+export interface FilesystemFileStat {
+	path?: string;
+	type?: string;
+	size?: number;
+	mtimeMs?: number;
+}
 
 export interface FilesystemCapability {
 	readFile(
 		path: string,
-		opts?: { encoding?: "utf8" | "base64"; maxChars?: number },
+		opts?: { encoding?: "utf8" | "base64"; limit?: number; maxChars?: number },
 	): Promise<string>;
 	writeFile(path: string, content: string): Promise<void>;
 	exists?(path: string): Promise<boolean>;
+	stat?(path: string): Promise<FilesystemFileStat>;
 	listDir(path: string): Promise<string[]>;
 }
 
@@ -32,10 +57,10 @@ interface ListDirParams {
 }
 
 const DEFAULT_MAX_READ_BYTES = 64 * 1024;
-// Image reads are returned as inline media on the tool result (multimodal-media
-// tool-result leg): raw-size cap mirrors the platform's per-item media budget.
-const MAX_IMAGE_READ_BYTES = 1_048_576; // 1 MiB raw
-const IMAGE_MEDIA_TYPES: Record<string, string> = {
+const MAX_LINE_SLICE_FILE_BYTES = 4 * 1024 * 1024; // 4 MiB
+const PAREL_SANDBOX_CAPABILITY = "parel.sandbox";
+
+const NATIVE_IMAGE_MEDIA_TYPES: Record<string, string> = {
 	png: "image/png",
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",
@@ -43,42 +68,18 @@ const IMAGE_MEDIA_TYPES: Record<string, string> = {
 	webp: "image/webp",
 };
 
-// Magic-byte signatures for self-checking the provider's base64 output: a
-// sandbox whose filesystem view ignores `encoding` would hand back mangled
-// UTF-8 — better a clear tool error than silently feeding garbage to the model.
-const IMAGE_MAGIC: Record<string, number[]> = {
-	"image/png": [0x89, 0x50, 0x4e, 0x47],
-	"image/jpeg": [0xff, 0xd8, 0xff],
-	"image/gif": [0x47, 0x49, 0x46, 0x38],
-	"image/webp": [0x52, 0x49, 0x46, 0x46],
+const TRANSCODABLE_IMAGE_MEDIA_TYPES: Record<string, string> = {
+	heic: "image/heic",
+	heif: "image/heif",
+	bmp: "image/bmp",
+	tiff: "image/tiff",
+	tif: "image/tiff",
 };
 
-function base64RawBytes(data: string): number {
-	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-	return Math.floor((data.length * 3) / 4) - padding;
-}
-
-// Minimal base64 head decoder (platform-neutral: no atob/Buffer dependency).
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-function decodeBase64Head(data: string, byteCount: number): number[] | null {
-	const out: number[] = [];
-	for (let i = 0; i + 3 < data.length && out.length < byteCount; i += 4) {
-		const n = [0, 1, 2, 3].map((k) => B64.indexOf(data[i + k] ?? "="));
-		if (n[0] < 0 || n[1] < 0) return null;
-		out.push((n[0] << 2) | (n[1] >> 4));
-		if (n[2] >= 0) out.push(((n[1] & 15) << 4) | (n[2] >> 2));
-		if (n[2] >= 0 && n[3] >= 0) out.push(((n[2] & 3) << 6) | n[3]);
-	}
-	return out.slice(0, byteCount);
-}
-
-function matchesImageMagic(data: string, mediaType: string): boolean {
-	const sig = IMAGE_MAGIC[mediaType];
-	if (!sig) return false;
-	const head = decodeBase64Head(data, sig.length);
-	if (!head || head.length < sig.length) return false;
-	return sig.every((byte, i) => head[i] === byte);
+function fileExtension(relative: string): string {
+	const basename = relative.split("/").pop() ?? "";
+	const dot = basename.lastIndexOf(".");
+	return dot > 0 ? basename.slice(dot + 1).toLowerCase() : "";
 }
 
 function byteLength(text: string): number {
@@ -146,6 +147,11 @@ function sliceLines(content: string, startLine?: number, endLine?: number): stri
 	return lines.slice(start - 1, end).join("\n");
 }
 
+function isSizeLimitError(error: unknown): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	return /exceed|too large|size limit|byte limit/i.test(msg);
+}
+
 export default definePlugin({
 	name: "@parel/filesystem-tools",
 	version: "0.1.0",
@@ -156,6 +162,31 @@ export default definePlugin({
 		const config = (ctx.config ?? {}) as FilesystemToolsConfig;
 		const workspace = ctx.require<WorkspaceCapability>(WORKSPACE_CAPABILITY);
 		const filesystem = ctx.require<FilesystemCapability>("filesystem");
+		const runWithResizeSlot = createSemaphore(MAX_CONCURRENT_RESIZES);
+
+		const configuredMaxReadBytes =
+			typeof config.maxReadBytes === "number" &&
+			Number.isFinite(config.maxReadBytes) &&
+			config.maxReadBytes > 0
+				? Math.floor(config.maxReadBytes)
+				: DEFAULT_MAX_READ_BYTES;
+
+		function optionalSandbox(): OptionalSandboxCapability | undefined {
+			try {
+				return ctx.require<OptionalSandboxCapability>(PAREL_SANDBOX_CAPABILITY);
+			} catch {
+				return undefined;
+			}
+		}
+
+		async function safeStat(path: string): Promise<FilesystemFileStat | undefined> {
+			if (!filesystem.stat) return undefined;
+			try {
+				return await filesystem.stat(path);
+			} catch {
+				return undefined;
+			}
+		}
 
 		async function resolvePath(input: unknown, fallback = ".") {
 			const root = await workspace.root();
@@ -163,11 +194,190 @@ export default definePlugin({
 			return { root, relative, absolute: workspacePath(root, relative) };
 		}
 
+		function imageResult(
+			relative: string,
+			mediaType: string,
+			data: string,
+			width: number,
+			height: number,
+			bytes: number,
+			resizedFrom?: { width: number; height: number; bytes: number },
+		): ToolOutput {
+			const content = resizedFrom
+				? `[image: ${mediaType}, original ${resizedFrom.width}x${resizedFrom.height} (${resizedFrom.bytes} bytes), resized to ${width}x${height} (${bytes} bytes) — attached]`
+				: `[image: ${mediaType}, ${width}x${height}, ${bytes} bytes — attached]`;
+			return {
+				content,
+				media: [{ data, mediaType, width, height }],
+				refs: [{ type: "workspace_path", path: relative, mediaType }],
+			};
+		}
+
+		async function handleImageRead(
+			root: string,
+			relative: string,
+			absolute: string,
+			ext: string,
+			nativeMediaType: string | undefined,
+			transcodableMediaType: string | undefined,
+		): Promise<ToolOutput> {
+			const stat = await safeStat(absolute);
+			if (stat?.size !== undefined && stat.size > MAX_RESIZE_INPUT_BYTES) {
+				return {
+					content: `Error: image '${relative}' is ${stat.size} bytes, exceeding the ${MAX_RESIZE_INPUT_BYTES}-byte maximum input limit. Resize or crop it in bash before reading.`,
+					isError: true,
+				};
+			}
+
+			const attemptResize = () =>
+				tryResizeImageInSandbox({
+					sandbox: optionalSandbox(),
+					filesystem,
+					workspaceRoot: root,
+					absolutePath: absolute,
+					runWithSlot: runWithResizeSlot,
+				});
+
+			// Non-native image formats (HEIC/BMP/TIFF) or files known via stat to exceed 1 MiB
+			// go straight to optional sandbox resize/transcode without loading raw bytes into Worker RAM.
+			if (
+				transcodableMediaType ||
+				(stat?.size !== undefined && stat.size > MAX_INLINE_IMAGE_BYTES)
+			) {
+				const resized = await attemptResize();
+				if (resized.ok) {
+					return imageResult(
+						relative,
+						resized.mediaType,
+						resized.data,
+						resized.width,
+						resized.height,
+						resized.bytes,
+						{ width: resized.origWidth, height: resized.origHeight, bytes: resized.origBytes },
+					);
+				}
+				const detail = resized.detail ? ` (${resized.detail})` : "";
+				if (transcodableMediaType) {
+					const sizeLabel = stat?.size !== undefined ? `, ${stat.size} bytes` : "";
+					return {
+						content: `Error: '${relative}' (${transcodableMediaType}${sizeLabel}) is not a natively supported inline image format (png/jpg/gif/webp), and automatic sandbox conversion was unavailable${detail}. Convert it to PNG/JPEG in bash before reading.`,
+						isError: true,
+					};
+				}
+				return {
+					content: `Error: image '${relative}' is ${stat?.size} bytes, exceeding the ${MAX_INLINE_IMAGE_BYTES}-byte inline media limit, and automatic sandbox resizing was unavailable${detail}. Resize it in bash (<= ${SOFT_MAX_IMAGE_DIMENSION_PX}px and <= 1 MiB) before reading.`,
+					isError: true,
+				};
+			}
+
+			if (!nativeMediaType) {
+				return { content: `Error: unsupported image extension '.${ext}'`, isError: true };
+			}
+
+			let data: string;
+			try {
+				data = await filesystem.readFile(absolute, {
+					encoding: "base64",
+					limit: MAX_INLINE_IMAGE_BYTES,
+				});
+			} catch (error) {
+				if (isSizeLimitError(error)) {
+					const resized = await attemptResize();
+					if (resized.ok) {
+						return imageResult(
+							relative,
+							resized.mediaType,
+							resized.data,
+							resized.width,
+							resized.height,
+							resized.bytes,
+							{ width: resized.origWidth, height: resized.origHeight, bytes: resized.origBytes },
+						);
+					}
+					const detail = resized.detail ? ` (${resized.detail})` : "";
+					return {
+						content: `Error: image '${relative}' exceeds the ${MAX_INLINE_IMAGE_BYTES}-byte inline media limit, and automatic sandbox resizing was unavailable${detail}. Resize it in bash (<= ${SOFT_MAX_IMAGE_DIMENSION_PX}px and <= 1 MiB) before reading.`,
+						isError: true,
+					};
+				}
+				throw error;
+			}
+
+			if (!isValidBase64(data)) {
+				return {
+					content:
+						"Error: could not read the file as binary — the sandbox provider may not support base64 reads",
+					isError: true,
+				};
+			}
+
+			const rawBytes = base64RawBytes(data);
+			const dims = parseImageDimensions(nativeMediaType, data);
+			if (!dims) {
+				const actual = detectActualMediaType(data);
+				if (actual && actual !== nativeMediaType) {
+					return {
+						content: `Error: '${relative}' has extension '.${ext}' (${nativeMediaType}), but its content is ${actual}. Rename it or inspect it with an appropriate tool.`,
+						isError: true,
+					};
+				}
+				return {
+					content: `Error: '${relative}' is not a valid ${nativeMediaType} image (header could not be parsed).`,
+					isError: true,
+				};
+			}
+
+			// Fast path: within both byte budget and soft dimension target.
+			if (
+				rawBytes <= MAX_INLINE_IMAGE_BYTES &&
+				dims.width <= SOFT_MAX_IMAGE_DIMENSION_PX &&
+				dims.height <= SOFT_MAX_IMAGE_DIMENSION_PX
+			) {
+				return imageResult(relative, nativeMediaType, data, dims.width, dims.height, rawBytes);
+			}
+
+			// Soft optimization target exceeded (>1568px or >1 MiB): try sandbox auto-resize first.
+			const resized = await attemptResize();
+			if (resized.ok) {
+				return imageResult(
+					relative,
+					resized.mediaType,
+					resized.data,
+					resized.width,
+					resized.height,
+					resized.bytes,
+					{ width: resized.origWidth, height: resized.origHeight, bytes: resized.origBytes },
+				);
+			}
+
+			// Decoupled soft vs hard threshold: when no resize tool is available, keep standard
+			// screenshots (e.g. 1920x1080 / Retina <= 1 MiB & <= 8000px) working via pass-through.
+			if (
+				rawBytes <= MAX_INLINE_IMAGE_BYTES &&
+				dims.width <= HARD_MAX_IMAGE_DIMENSION_PX &&
+				dims.height <= HARD_MAX_IMAGE_DIMENSION_PX
+			) {
+				return imageResult(relative, nativeMediaType, data, dims.width, dims.height, rawBytes);
+			}
+
+			const detail = resized.detail ? ` (${resized.detail})` : "";
+			if (rawBytes > MAX_INLINE_IMAGE_BYTES) {
+				return {
+					content: `Error: image '${relative}' (${dims.width}x${dims.height}, ${rawBytes} bytes) exceeds the ${MAX_INLINE_IMAGE_BYTES}-byte inline media limit, and automatic resizing was unavailable${detail}. Resize it in bash (<= ${SOFT_MAX_IMAGE_DIMENSION_PX}px and <= 1 MiB) before reading.`,
+					isError: true,
+				};
+			}
+			return {
+				content: `Error: image '${relative}' (${dims.width}x${dims.height}, ${rawBytes} bytes) exceeds the ${HARD_MAX_IMAGE_DIMENSION_PX}px dimension limit, and automatic resizing was unavailable${detail}. Resize it in bash (<= ${SOFT_MAX_IMAGE_DIMENSION_PX}px) before reading.`,
+				isError: true,
+			};
+		}
+
 		ctx.tool(
 			{
 				name: "workspace_read_file",
 				description:
-					"Read a file using a workspace-relative path. Text files return their contents; image files (png/jpg/gif/webp) are attached so you can see them.",
+					"Read a file using a workspace-relative path. Text files return their contents (binary files are refused with CLI hints); image files (png/jpg/gif/webp) are attached so you can see them.",
 				parameters: {
 					type: "object",
 					properties: {
@@ -181,49 +391,69 @@ export default definePlugin({
 				scheduling: { defaultMode: "parallel" },
 			},
 			async (params: ReadFileParams): Promise<ToolOutput> => {
-				const { relative, absolute } = await resolvePath(params.path);
-				// Image files come back as inline media on the tool result so a
-				// vision-capable model can SEE them (multimodal-media tool-result leg).
-				const ext = relative.split(".").pop()?.toLowerCase() ?? "";
-				const imageMediaType = IMAGE_MEDIA_TYPES[ext];
-				if (imageMediaType) {
-					const data = await filesystem.readFile(absolute, { encoding: "base64" });
-					const rawBytes = base64RawBytes(data);
-					if (rawBytes > MAX_IMAGE_READ_BYTES) {
+				const { root, relative, absolute } = await resolvePath(params.path);
+				const ext = fileExtension(relative);
+				const nativeMediaType = NATIVE_IMAGE_MEDIA_TYPES[ext];
+				const transcodableMediaType = TRANSCODABLE_IMAGE_MEDIA_TYPES[ext];
+				if (nativeMediaType || transcodableMediaType) {
+					return handleImageRead(
+						root,
+						relative,
+						absolute,
+						ext,
+						nativeMediaType,
+						transcodableMediaType,
+					);
+				}
+
+				const startLine = numericParam(params.startLine);
+				const endLine = numericParam(params.endLine);
+				const hasLineRange = startLine !== undefined || endLine !== undefined;
+				const requestedMax = numericParam(params.maxBytes);
+				const maxBytes =
+					requestedMax === undefined
+						? configuredMaxReadBytes
+						: Math.max(1, Math.min(requestedMax, configuredMaxReadBytes));
+
+				let knownStat: FilesystemFileStat | undefined;
+				if (hasLineRange) {
+					knownStat = await safeStat(absolute);
+					if (knownStat?.size !== undefined && knownStat.size > MAX_LINE_SLICE_FILE_BYTES) {
 						return {
-							content: `Error: image is ${rawBytes} bytes; the inline media limit is ${MAX_IMAGE_READ_BYTES} bytes`,
+							content: `Error: '${relative}' is ${knownStat.size} bytes, exceeding the ${MAX_LINE_SLICE_FILE_BYTES}-byte limit for line-range reads in workspace_read_file. Use bash (e.g. \`sed -n '${startLine ?? 1},${endLine ?? "$"}p'\` or \`rg -n\`) instead.`,
 							isError: true,
 						};
 					}
-					if (!matchesImageMagic(data, imageMediaType)) {
-						return {
-							content:
-								"Error: could not read the file as binary — the sandbox provider may not support base64 reads, or the file is not a valid image",
-							isError: true,
-						};
-					}
+				}
+
+				const raw = hasLineRange
+					? await filesystem.readFile(absolute)
+					: await filesystem.readFile(absolute, { limit: maxBytes + 1 });
+
+				const binary = detectBinaryText(raw);
+				if (binary) {
+					const stat = knownStat ?? (await safeStat(absolute));
 					return {
-						content: `[image: ${imageMediaType}, ${rawBytes} bytes — attached]`,
-						media: [{ data, mediaType: imageMediaType }],
-						refs: [{ type: "workspace_path", path: relative, mediaType: imageMediaType }],
+						content: formatBinaryRefusal(relative, binary, stat?.size),
+						isError: true,
 					};
 				}
-				const raw = await filesystem.readFile(absolute);
-				const sliced = sliceLines(
-					raw,
-					numericParam(params.startLine),
-					numericParam(params.endLine),
-				);
-				const maxBytes =
-					numericParam(params.maxBytes) ?? config.maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
-				const originalByteLength = byteLength(sliced);
-				if (originalByteLength <= maxBytes) {
+
+				const sliced = sliceLines(raw, startLine, endLine);
+				const slicedBytes = byteLength(sliced);
+				if (slicedBytes <= maxBytes) {
 					return {
 						content: sliced,
 						refs: [{ type: "workspace_path", path: relative, mediaType: "text/plain" }],
 						fullContentRef: { type: "workspace_path", path: relative, mediaType: "text/plain" },
 					};
 				}
+
+				const stat = !hasLineRange ? (knownStat ?? (await safeStat(absolute))) : knownStat;
+				const originalByteLength =
+					!hasLineRange && stat?.size !== undefined
+						? Math.max(slicedBytes, stat.size)
+						: slicedBytes;
 				return {
 					content: boundedPreview(
 						sliced,
