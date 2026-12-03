@@ -123,11 +123,11 @@ try:
             return img.convert("RGB")
         for edge in (max_dim, 1024):
             cand = resize_copy(im, edge)
-            if src_fmt != "JPEG":
+            if src_fmt != "JPEG" and cand.mode in ("1", "L", "LA", "P", "RGB", "RGBA"):
                 png_path = os.path.join(out_dir, "out.png")
                 cand.save(png_path, format="PNG", optimize=True)
                 sz = os.path.getsize(png_path)
-                if sz <= max_bytes:
+                if 0 < sz <= max_bytes:
                     print(json.dumps({"ok": True, "tmpDir": out_dir, "outPath": png_path, "mediaType": "image/png", "origWidth": orig_w, "origHeight": orig_h, "origBytes": orig_bytes, "width": cand.width, "height": cand.height, "bytes": sz}))
                     sys.exit(0)
                 os.remove(png_path)
@@ -136,7 +136,7 @@ try:
             for q in (85, 75, 65, 55, 45):
                 rgb.save(jpg_path, format="JPEG", quality=q, optimize=True)
                 sz = os.path.getsize(jpg_path)
-                if sz <= max_bytes:
+                if 0 < sz <= max_bytes:
                     print(json.dumps({"ok": True, "tmpDir": out_dir, "outPath": jpg_path, "mediaType": "image/jpeg", "origWidth": orig_w, "origHeight": orig_h, "origBytes": orig_bytes, "width": rgb.width, "height": rgb.height, "bytes": sz}))
                     sys.exit(0)
         print(json.dumps({"ok": False, "reason": "failed", "detail": "resized image still exceeds byte limit"}))
@@ -191,7 +191,7 @@ for EDGE in "$MAX_DIM" 1024; do
     OUT_PNG="$TMPDIR_OUT/out.png"
     if $IM_BIN $LIMITS "\${SAFE_IN}[0]" -auto-orient -resize "\${EDGE}x\${EDGE}>" "$OUT_PNG" 2>/dev/null; then
       SZ=$(wc -c < "$OUT_PNG" | tr -d ' ')
-      if [ "$SZ" -le "$MAX_BYTES" ]; then
+      if [ "$SZ" -gt 0 ] && [ "$SZ" -le "$MAX_BYTES" ]; then
         NEW_DIMS=$($IDENT_CMD $LIMITS -format "%w %h" "$OUT_PNG" 2>/dev/null || true)
         NW=$(printf '%s' "$NEW_DIMS" | awk '{print $1}'); NH=$(printf '%s' "$NEW_DIMS" | awk '{print $2}')
         rm -f "$SAFE_IN"
@@ -205,7 +205,7 @@ for EDGE in "$MAX_DIM" 1024; do
   for Q in 85 75 65 55 45; do
     if $IM_BIN $LIMITS "\${SAFE_IN}[0]" -auto-orient -resize "\${EDGE}x\${EDGE}>" -background white -alpha remove -alpha off -quality "$Q" "$OUT_JPG" 2>/dev/null; then
       SZ=$(wc -c < "$OUT_JPG" | tr -d ' ')
-      if [ "$SZ" -le "$MAX_BYTES" ]; then
+      if [ "$SZ" -gt 0 ] && [ "$SZ" -le "$MAX_BYTES" ]; then
         NEW_DIMS=$($IDENT_CMD $LIMITS -format "%w %h" "$OUT_JPG" 2>/dev/null || true)
         NW=$(printf '%s' "$NEW_DIMS" | awk '{print $1}'); NH=$(printf '%s' "$NEW_DIMS" | awk '{print $2}')
         rm -f "$SAFE_IN"

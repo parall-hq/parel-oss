@@ -426,9 +426,12 @@ export default definePlugin({
 					}
 				}
 
+				// Request 4 extra raw bytes (one full UTF-8 code point margin) so a streaming
+				// provider that drops an incomplete trailing multibyte sequence still leaves
+				// > maxBytes whenever the file genuinely exceeds maxBytes.
 				const raw = hasLineRange
 					? await filesystem.readFile(absolute)
-					: await filesystem.readFile(absolute, { limit: maxBytes + 1 });
+					: await filesystem.readFile(absolute, { limit: maxBytes + 4 });
 
 				const binary = detectBinaryText(raw);
 				if (binary) {

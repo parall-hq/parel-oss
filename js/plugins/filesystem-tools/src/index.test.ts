@@ -205,7 +205,7 @@ describe("@parel/filesystem-tools", () => {
 			originalByteLength: 500,
 			fullContentRef: { type: "workspace_path", path: "large.txt" },
 		});
-		expect(h.readCalls[0]?.opts).toEqual({ limit: 81 });
+		expect(h.readCalls[0]?.opts).toEqual({ limit: 84 });
 		const content = typeof result === "string" ? result : (result?.content ?? "");
 		expect(new TextEncoder().encode(content).byteLength).toBeLessThanOrEqual(80);
 	});
