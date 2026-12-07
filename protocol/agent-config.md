@@ -67,8 +67,10 @@ without an error, so validate against the schema to catch misspellings.
 | `anthropic` | Anthropic Messages API | `anthropic` |
 | `openai` | OpenAI Chat Completions API | `openai` |
 | `openai-responses` | OpenAI Responses API | `openai` |
+| `google` | Gemini API (generateContent), default `https://generativelanguage.googleapis.com/v1beta` | `google` |
 | `openai-compatible` | OpenAI Chat Completions API at `config.baseUrl` | `config.credentialProvider` (default: the provider name) |
 | `anthropic-compatible` | Anthropic Messages API at `config.baseUrl` | `config.credentialProvider` (default: the provider name) |
+| `google-compatible` | Gemini generateContent API at `config.baseUrl` (`{baseUrl}/models/{model}:streamGenerateContent`) | `config.credentialProvider` (default: the provider name) |
 
 PAREL does not supply model keys. A model call uses `model.config.apiKey` when
 it is set, otherwise the workspace's provider key for the credential provider
@@ -79,7 +81,7 @@ Provider-specific options belong under `model.config`:
 
 | Key | Meaning |
 | --- | --- |
-| `baseUrl` | Endpoint base URL. Required for `openai-compatible` and `anthropic-compatible`; for the other providers it replaces the default URL. `baseURL` is accepted too. |
+| `baseUrl` | Endpoint base URL. Required for `openai-compatible`, `anthropic-compatible` and `google-compatible`; for the other providers it replaces the default URL. `baseURL` is accepted too. |
 | `credentialProvider` | Name of the workspace provider key to use, for example `openrouter` or `deepseek`: lowercase letters, digits, and dashes. |
 | `apiKey` | A key for this agent only, written as a `${NAME}` secret reference. It wins over the workspace provider key. Never write the key itself here. |
 | `headers` | String map sent on every provider request as default HTTP headers — for gateways that route or authorize by header (a lane header in front of a shared hostname, `HTTP-Referer` / `X-Title` for OpenRouter). Values can be `${NAME}` references. Non-string values are ignored. |
@@ -92,7 +94,7 @@ Provider-specific options belong under `model.config`:
 See [Model Calls](model-calls.md) for supported values, defaults,
 compatibility, and completion/cancellation semantics.
 
-Any service that speaks the OpenAI or Anthropic API works through the
+Any service that speaks the OpenAI, Anthropic or Gemini API works through the
 `-compatible` providers. DeepSeek, for example:
 
 ```yaml
@@ -113,6 +115,20 @@ model:
   config:
     baseUrl: https://api.deepseek.com/v1
     apiKey: ${DEEPSEEK_API_KEY}
+```
+
+`google-compatible` takes any endpoint that speaks the Gemini API, Vertex AI
+included: point `baseUrl` at the publisher path for your project and location.
+The key is sent as the `x-goog-api-key` header, so use a Vertex AI API key (or a
+gateway that holds your Google credentials):
+
+```yaml
+model:
+  provider: google-compatible
+  model: gemini-4-neon
+  config:
+    baseUrl: https://aiplatform.googleapis.com/v1beta1/projects/my-project/locations/global/publishers/google
+    credentialProvider: vertex   # workspace key: parel provider-keys set vertex --from-env VERTEX_API_KEY
 ```
 
 ## Runtime Plugins

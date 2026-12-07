@@ -321,21 +321,52 @@ interface CapabilityDoctorReport {
 	warnings?: string[];
 }
 
-const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
+/**
+ * Model vendors with a provider key slot of their own, and the built-in
+ * `model.provider` names that use it (protocol/agent-config.md#model-providers).
+ * The model capabilities, the key slot a model block needs and its capability
+ * id are all read off this list.
+ */
+const MODEL_VENDORS = [
 	{
-		id: "model.anthropic",
+		credentialProvider: "anthropic",
+		providers: ["anthropic"],
+		env: "ANTHROPIC_API_KEY",
 		label: "Anthropic models",
 		description: "Use the Anthropic model provider layer.",
-		source: { type: "model", provider: "anthropic", credentialProvider: "anthropic" },
-		requirements: [{ type: "provider_key", provider: "anthropic", env: "ANTHROPIC_API_KEY" }],
 	},
 	{
-		id: "model.openai",
+		credentialProvider: "openai",
+		providers: ["openai", "openai-responses"],
+		env: "OPENAI_API_KEY",
 		label: "OpenAI models",
 		description: "Use the OpenAI model provider layer, including OpenAI Responses.",
-		source: { type: "model", provider: "openai", credentialProvider: "openai" },
-		requirements: [{ type: "provider_key", provider: "openai", env: "OPENAI_API_KEY" }],
 	},
+	{
+		credentialProvider: "google",
+		providers: ["google"],
+		env: "GEMINI_API_KEY",
+		label: "Google Gemini models",
+		description: "Use the Gemini API (generateContent) model provider layer.",
+	},
+] as const;
+
+const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
+	...MODEL_VENDORS.map(
+		(vendor): CapabilityDefinition => ({
+			id: `model.${vendor.credentialProvider}`,
+			label: vendor.label,
+			description: vendor.description,
+			source: {
+				type: "model",
+				provider: vendor.providers[0],
+				credentialProvider: vendor.credentialProvider,
+			},
+			requirements: [
+				{ type: "provider_key", provider: vendor.credentialProvider, env: vendor.env },
+			],
+		}),
+	),
 	{
 		id: "sandbox.e2b",
 		label: "E2B sandbox",
@@ -791,17 +822,19 @@ async function createSession(
 }
 
 function credentialProviderForModel(provider: string, config: Record<string, unknown>): string {
-	if (provider === "anthropic") return "anthropic";
-	if (provider === "openai" || provider === "openai-responses") return "openai";
-	if (provider === "openai-compatible" || provider === "anthropic-compatible")
-		return stringValue(config.credentialProvider) ?? provider;
+	const vendor = MODEL_VENDORS.find((candidate) =>
+		(candidate.providers as readonly string[]).includes(provider),
+	);
+	if (vendor) return vendor.credentialProvider;
+	// Every `*-compatible` provider takes its key slot from config.credentialProvider.
+	if (provider.endsWith("-compatible")) return stringValue(config.credentialProvider) ?? provider;
 	return provider;
 }
 
 function modelCapabilityId(provider: string, credentialProvider: string): string {
-	if (credentialProvider === "anthropic") return "model.anthropic";
-	if (credentialProvider === "openai") return "model.openai";
-	return `model.${provider}`;
+	return MODEL_VENDORS.some((vendor) => vendor.credentialProvider === credentialProvider)
+		? `model.${credentialProvider}`
+		: `model.${provider}`;
 }
 
 async function listProviderKeys(server: string): Promise<ProviderKeyRow[]> {
