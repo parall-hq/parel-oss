@@ -54,6 +54,8 @@ export interface RuntimeConfig {
 	instanceBudgetUsd?: number;
 	maxParallelToolCalls?: number;
 	toolResultMaxBytes?: number;
+	/** Per-tool execution timeout in milliseconds (minimum 1000). */
+	toolTimeoutMs?: number;
 	durability?: "event-sourced" | "ephemeral";
 	/** @deprecated Ignored by the runtime; remove it from configs. */
 	checkpointInterval?: number;

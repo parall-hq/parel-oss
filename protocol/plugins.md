@@ -246,14 +246,23 @@ the plugin could duplicate external actions.
 ### `context:build` history
 
 `hookCtx.messages` on `context:build` carries the step's **recent** history —
-the host's window, by default the newest 8 MiB of the transcript — not the whole
-transcript. A plugin that needs older history reads it through
-`hookCtx.transcript.read({ fromSeq, toSeq, limit })`; an unranged `read()`
-returns the whole path. `hookCtx.messages` is deprecated as a way to read
-history: hosts record which plugins still read it. Returning
+the host's window (bounded by the model's context window, up to 8 MiB of the
+transcript) — not the whole transcript. A plugin that needs older history reads
+it through `hookCtx.transcript.read({ fromSeq, toSeq, limit })`; an unranged
+`read()` returns the whole path. `hookCtx.messages` is deprecated as a way to
+read history: hosts record which plugins still read it. Returning
 `mutations.messages` to shape what the model sees is unchanged. Media is
-projected the same way on both surfaces (the newest media per request keep
-their bytes; older ones become text placeholders).
+projected the same way on both surfaces (the newest media within the per-request
+item and byte budgets keep their bytes; older ones become text placeholders).
+
+Plugins whose hooks do not inspect inline media bytes can opt into
+`consumes.media: "omitted"` in `parel.plugin.json`. When **every** subscriber to
+a hook event (`context:build`, `model:before`) declares `consumes.media: "omitted"`,
+the host omits base64 media payloads across the plugin boundary using the public
+stub shape (`data: ""`, `dataOmitted: true`). If the hook mutates and returns
+messages, the host restores the original media payloads by part identity before
+calling the model provider — and fails closed if an omitted media part cannot be
+matched. Undeclared plugins continue receiving inline media bytes by default.
 
 ## Hook Actions
 

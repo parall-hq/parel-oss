@@ -236,8 +236,9 @@ instances × sessions):
   reports, per instance, which references would still lack a value.
 
   Typed `runtime` knobs (`maxTurns`, `maxSteps`, `instanceBudgetUsd`,
-  `maxParallelToolCalls`, `toolResultMaxBytes`, `reasoning.enabled`,
-  `reasoning.budgetTokens`, `reasoning.effort`) may hold a **whole-value** reference —
+  `maxParallelToolCalls`, `toolResultMaxBytes`, `toolTimeoutMs`,
+  `reasoning.enabled`, `reasoning.budgetTokens`, `reasoning.effort`) may hold a
+  **whole-value** reference —
   `enabled: "${var:REASONING}"` deploys fine, and the runtime substitutes
   type-aware per instance at turn boundaries (`"true"` → boolean, `"16384"` →
   number) and re-validates the field's real type there; a whole-value default
@@ -310,6 +311,7 @@ channels:
 | `maxTurns` | integer ≥ 0 | no limit | Turns per session. When reached, the session is marked completed and new messages are refused. |
 | `maxParallelToolCalls` | integer ≥ 1 | 8 | How many tool calls from one step may run at the same time, when every tool in a batch declares itself parallel-safe. |
 | `toolResultMaxBytes` | integer ≥ 1 | 65536 | Bounds model-visible, streamed, and persisted tool result text after tool redaction hooks have run. Full outputs should be stored in plugin-owned workspace or sandbox paths and returned as refs. |
+| `toolTimeoutMs` | integer ≥ 1000 | 300000 | Per-tool execution timeout in milliseconds. A tool call that exceeds the budget fails cleanly with a timeout error returned to the model rather than stalling the step. |
 | `instanceBudgetUsd` | number > 0 | no limit | Spend ceiling per instance (see above). |
 | `deploymentTracking` | `live` \| `pinned` | `live` | How sessions follow new versions (below). |
 | `reasoning.enabled` | boolean | `false` | Request provider reasoning when supported. |

@@ -174,7 +174,7 @@
     },
     "sync": {
       "type": "object",
-      "description": "Server transcript replay, emitted on connect and on resume. Media parts are delivered WITHOUT bytes on this surface (data: \"\" plus dataOmitted: true) to respect the transport frame bound; fetch GET /sessions/{id}/messages for full data.",
+      "description": "Server transcript replay, emitted on connect and on resume. Media parts are delivered WITHOUT bytes on this surface (data: \"\" plus dataOmitted: true) to respect the transport frame bound. When history exceeds the frame byte budget, only the newest suffix is included and truncated is set to true; fetch GET /sessions/{id}/messages for full history and media data.",
       "required": [
         "type",
         "state",
@@ -202,6 +202,10 @@
         },
         "running": {
           "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when older messages were omitted to stay within the WebSocket sync frame size bound; fetch GET /sessions/{id}/messages for the complete history."
         }
       },
       "additionalProperties": false

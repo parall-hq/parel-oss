@@ -111,10 +111,11 @@
     },
     "consumes": {
       "type": "object",
-      "description": "Opt-in consumption declarations. invocationContext:true lets this plugin receive the per-turn invocation context on its tool contexts (ToolHandlerContext). transcript:\"lazy\" declares that the plugin reads history through hookCtx.transcript by range instead of receiving the full messages array on every hook dispatch. Default off; declaring is treated as authorization. Design: docs/invocation-context.md, docs/transcript-reader.md.",
+      "description": "Opt-in consumption declarations. invocationContext:true lets this plugin receive the per-turn invocation context on its tool contexts (ToolHandlerContext). transcript:\"lazy\" declares that the plugin reads history through hookCtx.transcript by range instead of receiving the full messages array on every hook dispatch. media:\"omitted\" declares that the plugin's hooks do not require inline base64 media bytes (media parts arrive with data:\"\" and dataOmitted:true when every subscriber for the event opts in; the host restores media bytes before model calls and fails closed if an omitted part cannot be matched). Default off / inline.",
       "properties": {
         "invocationContext": { "type": "boolean" },
-        "transcript": { "type": "string", "enum": ["lazy"] }
+        "transcript": { "type": "string", "enum": ["lazy"] },
+        "media": { "type": "string", "enum": ["inline", "omitted"] }
       },
       "additionalProperties": false
     },
