@@ -184,9 +184,11 @@ export interface ImagePart extends MessagePartBase {
 	width?: number;
 	height?: number;
 	/**
-	 * True only on stripped read surfaces (WS sync snapshot, derived query
-	 * mirrors): bytes were omitted for transport bounds; the HTTP transcript
-	 * read carries full `data`. Never set on the model path.
+	 * True on stripped read surfaces (WS sync snapshot, derived query mirrors)
+	 * and on hook dispatches where every subscriber opted into
+	 * `consumes.media: "omitted"`. Bytes were omitted for transport bounds; the
+	 * HTTP transcript read and model calls carry full `data`. Never sent to a
+	 * model provider.
 	 */
 	dataOmitted?: boolean;
 }

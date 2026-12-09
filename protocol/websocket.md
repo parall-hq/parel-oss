@@ -99,11 +99,13 @@ Clients must ignore frame types they do not know.
 Emitted on connect (and in response to `resume`) so a reconnecting client can
 re-render the conversation, including a turn that completed while it was
 disconnected. `running` indicates whether a turn is currently in progress. Media
-parts arrive without bytes (`dataOmitted: true`); read
-`GET /sessions/{sessionId}/messages` for full data.
+parts arrive without bytes (`dataOmitted: true`); when the transcript exceeds
+the WebSocket sync frame size bound, `sync` returns only the newest suffix and
+sets `truncated: true`. Read `GET /sessions/{sessionId}/messages` for the full
+history and media data.
 
 ```json
-{ "type": "sync", "state": { "id": "ssn_...", "status": "running" }, "messages": [], "eventSeq": 12, "running": false }
+{ "type": "sync", "state": { "id": "ssn_...", "status": "running" }, "messages": [], "eventSeq": 12, "running": false, "truncated": false }
 ```
 
 ### `message_ack`

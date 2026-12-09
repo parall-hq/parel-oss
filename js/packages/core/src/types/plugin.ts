@@ -191,6 +191,14 @@ export interface PluginManifest {
 		 * drops the eager push for an event only when every subscriber declared it.
 		 */
 		transcript?: "lazy";
+		/**
+		 * `"omitted"`: this plugin's hooks do not require inline base64 media bytes.
+		 * When every subscriber to a hook event declares `"omitted"`, media parts
+		 * arrive with `{ data: "", dataOmitted: true }`; the host re-attaches the
+		 * original media bytes before model calls and fails closed if an omitted
+		 * part cannot be matched. Default is `"inline"`.
+		 */
+		media?: "inline" | "omitted";
 	};
 	execution?: {
 		snapshot?: {

@@ -160,6 +160,18 @@
             }
           ]
         },
+        "toolTimeoutMs": {
+          "description": "Per-tool execution timeout in milliseconds (minimum 1000). A tool handler that exceeds this budget fails cleanly with a timeout error returned to the model.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1000
+            },
+            {
+              "$ref": "#/$defs/instanceVarRef"
+            }
+          ]
+        },
         "reasoning": {
           "type": "object",
           "required": [
