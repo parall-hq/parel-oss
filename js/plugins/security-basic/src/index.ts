@@ -546,21 +546,34 @@ export default definePlugin({
 			LifecycleEvent.ContextBuild,
 			async (hookCtx) => {
 				const system = redactSecrets(hookCtx.system);
+				const systemChanged = system !== hookCtx.system;
 
+				let messagesChanged = false;
 				const messages = hookCtx.messages.map((msg) => {
+					let msgChanged = false;
 					const parts = msg.parts.map((part) => {
 						if (part.type === "text") {
 							const text = redactSecrets(part.text);
-							return text !== part.text ? { ...part, text } : part;
+							if (text !== part.text) {
+								msgChanged = true;
+								return { ...part, text };
+							}
 						}
 						return part;
 					});
+					if (!msgChanged) return msg;
+					messagesChanged = true;
 					return { ...msg, parts };
 				});
 
+				if (!systemChanged && !messagesChanged) return;
+
+				const mutations: { system?: string; messages?: typeof messages } = {};
+				if (systemChanged) mutations.system = system;
+				if (messagesChanged) mutations.messages = messages;
 				return {
 					action: "continue" as const,
-					mutations: { system, messages },
+					mutations,
 				};
 			},
 			{ priority: HookPriority.Late },

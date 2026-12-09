@@ -298,11 +298,10 @@ describe("@parel/memory-rolling-summary", () => {
 				return path.filter((m) => (m.seq ?? 0) >= (range?.fromSeq ?? 1));
 			},
 		};
-		// First build: nothing summarized → the whole path is supplied as the window.
-		const first = (await h.fire(contextBuild, { system: "SYS", transcript })) as {
-			mutations: { messages: Message[] };
-		};
-		expect(first.mutations.messages).toHaveLength(8);
+		// First build: nothing summarized → no-op return so the host keeps its own
+		// bounded window without round-tripping `mutations.messages`.
+		const first = await h.fire(contextBuild, { system: "SYS", transcript });
+		expect(first).toBeUndefined();
 		expect(reads.at(-1)).toEqual({ fromSeq: 1 });
 		await h.fire(turnEnd);
 		const state = (await h.store.get("rolling_summary")) as { summarizedUptoSeq: number };

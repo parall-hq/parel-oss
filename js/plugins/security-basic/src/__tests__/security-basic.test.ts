@@ -312,4 +312,60 @@ describe("security-basic secret redaction", () => {
 		const result = await harness.getHook(LifecycleEvent.ToolAfter)(toolAfterCtx("all good"));
 		expect(result).toBeUndefined();
 	});
+
+	test("context:build returns undefined when nothing needs redaction", async () => {
+		const harness = setupPlugin();
+		await harness.setup();
+		const result = await harness.getHook(LifecycleEvent.ContextBuild)({
+			event: LifecycleEvent.ContextBuild,
+			session: baseSession,
+			store: {},
+			inputs: {},
+			tools: {},
+			system: "You are a helpful assistant.",
+			messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "hello world" }] }],
+		});
+		expect(result).toBeUndefined();
+	});
+
+	test("context:build mutates only system when only system contains a secret", async () => {
+		const harness = setupPlugin();
+		await harness.setup();
+		const openAiKey = ["sk", "abcdefghijklmnopqrstuvwxyz0123"].join("-");
+		const result = await harness.getHook(LifecycleEvent.ContextBuild)({
+			event: LifecycleEvent.ContextBuild,
+			session: baseSession,
+			store: {},
+			inputs: {},
+			tools: {},
+			system: `key=${openAiKey}`,
+			messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "clean message" }] }],
+		});
+		expect(result?.action).toBe("continue");
+		expect(result?.mutations?.system).toBe("key=[REDACTED]");
+		expect(result?.mutations?.messages).toBeUndefined();
+	});
+
+	test("context:build redacts secrets inside message text parts", async () => {
+		const harness = setupPlugin();
+		await harness.setup();
+		const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+		const result = await harness.getHook(LifecycleEvent.ContextBuild)({
+			event: LifecycleEvent.ContextBuild,
+			session: baseSession,
+			store: {},
+			inputs: {},
+			tools: {},
+			system: "clean system",
+			messages: [
+				{ id: "m1", role: "user", parts: [{ type: "text", text: `AWS=${awsKey}` }] },
+				{ id: "m2", role: "assistant", parts: [{ type: "text", text: "ok" }] },
+			],
+		});
+		expect(result?.action).toBe("continue");
+		expect(result?.mutations?.system).toBeUndefined();
+		const mutated = result?.mutations?.messages as Array<{ parts: Array<{ text?: string }> }>;
+		expect(mutated[0].parts[0].text).toBe("AWS=[REDACTED]");
+		expect(mutated[1].parts[0].text).toBe("ok");
+	});
 });
