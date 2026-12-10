@@ -692,3 +692,195 @@ describe("/compact slash command", () => {
 		).rejects.toThrow(/transcript reader/);
 	});
 });
+
+describe("workingFromSeq integration", () => {
+	const turnStart = "turn:start";
+
+	/** Stateful transcript reader mimicking a workingFromSeq-capable PAREL host. */
+	function workingSetReader(
+		path: Message[],
+		opts: { initialWorkingFromSeq?: number; rejectWrite?: Error } = {},
+	) {
+		let currentWorkingFrom = opts.initialWorkingFromSeq ?? 1;
+		let generation = 0;
+		const setCalls: number[] = [];
+		const readCalls: { fromSeq?: number; full?: boolean }[] = [];
+		const reader: TranscriptReader = {
+			get generation() {
+				return generation;
+			},
+			get workingFromSeq() {
+				return currentWorkingFrom;
+			},
+			async read(range) {
+				readCalls.push({ ...(range ?? {}) });
+				const floor = range?.full ? 1 : (range?.fromSeq ?? currentWorkingFrom);
+				return path.filter((m) => (m.seq ?? 0) >= floor);
+			},
+			async setWorkingFromSeq(fromSeq: number) {
+				setCalls.push(fromSeq);
+				if (opts.rejectWrite) throw opts.rejectWrite;
+				currentWorkingFrom = fromSeq;
+				generation++;
+				return { atSeq: path.at(-1)?.seq ?? 0, workingFromSeq: currentWorkingFrom };
+			},
+		};
+		return { reader, setCalls, readCalls };
+	}
+
+	it("commits workingFromSeq in /compact and omits mutations.messages on subsequent context:build", async () => {
+		const prompts: string[] = [];
+		const { ctx, commands, store, fire } = makeHarness({
+			config: { keep_recent_tokens: 12, max_context_tokens: 1_000_000 },
+			model: fakeModel("COMPACT_SUMMARY", prompts),
+		});
+		await memoryPlugin.setup(ctx);
+		const path = Array.from({ length: 10 }, (_, i) => ({
+			seq: i + 1,
+			role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+			parts: [{ type: "text" as const, text: `message ${i + 1}`, visibility: "chat" as const }],
+		}));
+		const { reader, setCalls, readCalls } = workingSetReader(path);
+
+		const compact = commands.get("compact") as CommandHandler;
+		const reply = await compact("", {
+			session: {},
+			store,
+			log: ctx.log,
+			transcript: reader,
+		} as unknown as CommandContext);
+		expect(reply.reply).toContain("Compacted 6 message(s)");
+		expect(setCalls).toEqual([7]);
+		expect(reader.workingFromSeq).toBe(7);
+
+		// Next context:build sees host workingFromSeq (7) > summarizedUptoSeq (6):
+		// injects only system summary and omits mutations.messages (zero message round-trip).
+		readCalls.length = 0;
+		const built = (await fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			action: string;
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(built.mutations.system).toContain("COMPACT_SUMMARY");
+		expect(built.mutations.messages).toBeUndefined();
+		// Lazy head tracking starts at floor 7 (not seq 1).
+		expect(readCalls).toEqual([{ fromSeq: 7 }]);
+
+		// Model call records uptoSeq=10 so subsequent step:end only measures new messages.
+		await fire(modelAfter, usage(50));
+		expect(await store.get("rolling_summary_last_call")).toEqual({ inputTokens: 50, uptoSeq: 10 });
+	});
+
+	it("commits workingFromSeq directly on turn:end automatic fold", async () => {
+		const h = makeHarness({ config: SMALL, model: fakeModel("TURN_END_SUMMARY") });
+		await memoryPlugin.setup(h.ctx);
+		const path = withSeqs(bulkMessages(8, "x".repeat(60)), 101);
+		const { reader, setCalls } = workingSetReader(path);
+
+		await h.fire(contextBuild, { system: "SYS", transcript: reader });
+		await h.fire(turnEnd, { transcript: reader });
+
+		expect(setCalls).toEqual([107]);
+		expect(reader.workingFromSeq).toBe(107);
+		const built = (await h.fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(built.mutations.system).toContain("TURN_END_SUMMARY");
+		expect(built.mutations.messages).toBeUndefined();
+	});
+
+	it("never calls setWorkingFromSeq in step:end (mid-turn), prunes in-turn, then commits at turn:end", async () => {
+		const h = makeHarness({ config: SMALL, model: fakeModel("MID_TURN_SUMMARY") });
+		await memoryPlugin.setup(h.ctx);
+		const path = withSeqs(bulkMessages(8, "x".repeat(60)));
+		const { reader, setCalls } = workingSetReader(path);
+
+		await h.fire(contextBuild, { system: "SYS", transcript: reader });
+		// Mid-turn step:end folds, but MUST NOT call setWorkingFromSeq.
+		await h.fire(stepEnd, { transcript: reader });
+		expect(setCalls).toEqual([]);
+		expect(reader.workingFromSeq).toBe(1);
+
+		// Next step inside the SAME turn still gets pruned messages because host workingFromSeq is still 1.
+		const midTurnBuild = (await h.fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(midTurnBuild.mutations.system).toContain("MID_TURN_SUMMARY");
+		expect(midTurnBuild.mutations.messages?.map((m) => m.seq)).toEqual([7, 8]);
+
+		// When the turn finishes, turn:end commits workingFromSeq=7 without calling the summary model again.
+		await h.fire(turnEnd, { transcript: reader });
+		expect(setCalls).toEqual([7]);
+		expect(reader.workingFromSeq).toBe(7);
+
+		// Following turn skips mutations.messages entirely.
+		const nextTurnBuild = (await h.fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(nextTurnBuild.mutations.system).toContain("MID_TURN_SUMMARY");
+		expect(nextTurnBuild.mutations.messages).toBeUndefined();
+	});
+
+	it("catches up workingFromSeq on turn:start for upgraded sessions with an existing summary", async () => {
+		const prompts: string[] = [];
+		const h = makeHarness({ config: SMALL, model: fakeModel("UNUSED", prompts) });
+		await memoryPlugin.setup(h.ctx);
+		await h.store.set("rolling_summary", { summary: "LEGACY_SUMMARY", summarizedUptoSeq: 6 });
+
+		const path = withSeqs(bulkMessages(8, "x".repeat(60)));
+		const { reader, setCalls } = workingSetReader(path);
+
+		await h.fire(turnStart, { transcript: reader });
+		expect(prompts).toHaveLength(0);
+		expect(setCalls).toEqual([7]);
+		expect(reader.workingFromSeq).toBe(7);
+
+		const built = (await h.fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(built.mutations.system).toContain("LEGACY_SUMMARY");
+		expect(built.mutations.messages).toBeUndefined();
+	});
+
+	it("never moves workingFromSeq backward when another plugin (/clear) set a higher boundary", async () => {
+		const prompts: string[] = [];
+		const h = makeHarness({ config: SMALL, model: fakeModel("NEW_SUMMARY", prompts) });
+		await memoryPlugin.setup(h.ctx);
+		await h.store.set("rolling_summary", { summary: "OLD_SUMMARY", summarizedUptoSeq: 6 });
+
+		const path = withSeqs(bulkMessages(20, "x".repeat(60)));
+		// Another plugin (/clear) already advanced workingFromSeq to 19.
+		const { reader, setCalls, readCalls } = workingSetReader(path, { initialWorkingFromSeq: 19 });
+
+		await h.fire(turnStart, { transcript: reader });
+		await h.fire(turnEnd, { transcript: reader });
+		expect(setCalls).toEqual([]);
+		expect(reader.workingFromSeq).toBe(19);
+		// readTail respected workingFromSeq=19 (only 2 messages, under threshold → no refold).
+		expect(prompts).toHaveLength(0);
+		expect(readCalls.every((r) => (r.fromSeq ?? 19) >= 19)).toBe(true);
+	});
+
+	it("degrades gracefully when setWorkingFromSeq rejects (logs warning, falls back to mutations.messages)", async () => {
+		const h = makeHarness({ config: SMALL, model: fakeModel("SAFE_SUMMARY") });
+		await memoryPlugin.setup(h.ctx);
+		const path = withSeqs(bulkMessages(8, "x".repeat(60)));
+		const { reader, setCalls } = workingSetReader(path, {
+			rejectWrite: new Error("host rejected boundary"),
+		});
+
+		await h.fire(contextBuild, { system: "SYS", transcript: reader });
+		await h.fire(turnEnd, { transcript: reader });
+
+		expect(setCalls).toEqual([7]);
+		expect(reader.workingFromSeq).toBe(1);
+		expect(
+			h.logs.some((l) => l.level === "warn" && l.message.includes("host rejected boundary")),
+		).toBe(true);
+		// Because workingFromSeq stayed 1, context:build still prunes via mutations.messages safely.
+		const built = (await h.fire(contextBuild, { system: "SYS", transcript: reader })) as {
+			mutations: { system?: string; messages?: Message[] };
+		};
+		expect(built.mutations.system).toContain("SAFE_SUMMARY");
+		expect(built.mutations.messages?.map((m) => m.seq)).toEqual([7, 8]);
+	});
+});

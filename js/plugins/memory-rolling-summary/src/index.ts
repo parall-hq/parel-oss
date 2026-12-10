@@ -12,24 +12,30 @@ import manifest from "../parel.plugin.json" with { type: "json" };
 // @parel/memory-rolling-summary — keep the model's context window bounded by
 // rolling older messages into a running summary.
 //
-// Four cooperating hooks:
-//  - context:build  PRUNES the window: reads only the not-yet-summarized tail of
-//                   the transcript path and injects the running summary into the
-//                   system prompt. This is what actually shrinks tokens.
+// Five cooperating entry points:
+//  - turn:start     CATCHES UP `workingFromSeq` when a prior summary (e.g. from
+//                   an upgraded session) has not yet been committed to the host.
+//  - context:build  SHAPES the window: injects the running summary into the
+//                   system prompt. When the host's `workingFromSeq` is already
+//                   past `summarizedUptoSeq`, it omits `mutations.messages` so
+//                   the host keeps its own bounded window and lean media refs
+//                   untouched; otherwise (mid-turn after `step:end` or older
+//                   hosts) it reads and returns only the unsummarized tail.
 //  - model:after    MEASURES the window: records the input tokens the model
 //                   reported for the call (input + cache read + cache write).
 //  - step:end /     ROLL the summary forward: when the window reaches the
 //    turn:end       threshold, fold everything older than the most recent
 //                   `keep_recent_tokens` into the *existing* summary with one
-//                   model call, and advance the high-water mark. The window size
-//                   is the last call's reported input plus an estimate of what
-//                   the transcript gained since; with no reported number yet, an
-//                   estimate of the tail. Checking at step boundaries too means a
-//                   long agentic turn cannot blow the window between turn ends.
-//                   A failed automatic fold is logged and waits for the next turn.
+//                   model call, and advance the high-water mark. At `turn:end`
+//                   it also advances `transcript.setWorkingFromSeq(...)` so
+//                   future steps skip folded R2 history pages entirely. Checking
+//                   at step boundaries too means a long agentic turn cannot blow
+//                   the window between turn ends. A failed automatic fold is
+//                   logged and waits for the next turn.
 //  - /compact       The same fold, on demand and regardless of the threshold,
 //    [focus]        typed by the user into the session (slash command). An
-//                   optional focus text steers what the summary keeps.
+//                   optional focus text steers what the summary keeps, and
+//                   advances `workingFromSeq` immediately.
 //
 // Coordinates are transcript PATH coordinates (`message.seq`), not array
 // positions: a pointer-forked session's path continues its parent's seqs, so a
@@ -195,18 +201,19 @@ function seqAt(message: Message, position: number): number {
 	return message.seq ?? position + 1;
 }
 
-/** The not-yet-summarized tail (seq > upto): pulled through the reader when the host serves one, else taken from the pushed array. */
+/** The not-yet-summarized tail (seq >= max(upto + 1, workingFromSeq)): pulled through the reader when the host serves one, else taken from the pushed array. */
 async function readTail(
 	source: { reader?: TranscriptReader; messages?: Message[] },
 	upto: number,
 ): Promise<Entry[]> {
+	const floor = Math.max(upto + 1, source.reader?.workingFromSeq ?? 1);
 	if (source.reader) {
-		const read = await source.reader.read({ fromSeq: upto + 1 });
-		return read.map((message, index) => ({ message, seq: seqAt(message, upto + index) }));
+		const read = await source.reader.read({ fromSeq: floor });
+		return read.map((message, index) => ({ message, seq: seqAt(message, floor - 1 + index) }));
 	}
 	return (source.messages ?? [])
 		.map((message, position) => ({ message, seq: seqAt(message, position) }))
-		.filter((entry) => entry.seq > upto);
+		.filter((entry) => entry.seq >= floor);
 }
 
 function errorText(error: unknown): string {
@@ -259,6 +266,66 @@ export default definePlugin({
 		let lastMessages: Message[] = [];
 		let lastWindowUpto: number | undefined;
 
+		/**
+		 * Advance the host's `workingFromSeq` working-set boundary (forward-only,
+		 * best-effort) so future steps skip folded history pages in storage and
+		 * avoid round-tripping `mutations.messages`. Never moves backward if
+		 * another plugin (e.g. `/clear`) already set a stricter boundary.
+		 */
+		const advanceWorkingFromSeq = async (
+			reader: TranscriptReader | undefined,
+			targetFromSeq: number,
+		): Promise<void> => {
+			if (typeof reader?.setWorkingFromSeq !== "function") return;
+			const current = reader.workingFromSeq ?? 1;
+			if (!Number.isInteger(targetFromSeq) || targetFromSeq <= current) return;
+			try {
+				await reader.setWorkingFromSeq(targetFromSeq);
+			} catch (error) {
+				ctx.log.warn(
+					`Could not advance transcript workingFromSeq to ${targetFromSeq}: ${errorText(error)}`,
+				);
+			}
+		};
+
+		/**
+		 * Track the newest path coordinate in the current working window without
+		 * reading the full history on lazy hosts (reads only messages added since
+		 * the last recorded model call).
+		 */
+		const trackWindowHead = async (
+			lazyCtx: { transcript?: TranscriptReader; messages?: Message[] },
+			floorSeq: number,
+		): Promise<void> => {
+			if (lazyCtx.messages !== undefined) {
+				lastWindowUpto =
+					lazyCtx.messages.length > 0
+						? seqAt(lazyCtx.messages[lazyCtx.messages.length - 1], lazyCtx.messages.length - 1)
+						: floorSeq > 1
+							? floorSeq - 1
+							: undefined;
+			} else if (lazyCtx.transcript) {
+				const lastCall = await ctx.store.get<LastCall>(LAST_CALL_KEY);
+				const since = Math.max(lastCall?.uptoSeq ?? 0, floorSeq - 1);
+				const added = await readTail({ reader: lazyCtx.transcript }, since);
+				lastWindowUpto =
+					added.at(-1)?.seq ?? lastCall?.uptoSeq ?? (floorSeq > 1 ? floorSeq - 1 : undefined);
+			} else {
+				lastWindowUpto = undefined;
+			}
+		};
+
+		// Turn-start catch-up: if an earlier summary (or upgraded session) has not
+		// yet committed `workingFromSeq`, advance it before step 1 loads/builds.
+		ctx.hook(LifecycleEvent.TurnStart, async (hookCtx) => {
+			const state = await ctx.store.get<RollingState>(STATE_KEY);
+			const upto = state?.summary ? summarizedUpto(state) : 0;
+			if (upto > 0) {
+				await advanceWorkingFromSeq(hookCtx.transcript, upto + 1);
+			}
+			return undefined;
+		});
+
 		ctx.hook(LifecycleEvent.ContextBuild, async (hookCtx) => {
 			const lazyCtx = hookCtx as HookContext<"context:build"> & {
 				transcript?: TranscriptReader;
@@ -268,28 +335,30 @@ export default definePlugin({
 
 			const state = await ctx.store.get<RollingState>(STATE_KEY);
 			const upto = state?.summary ? summarizedUpto(state) : 0;
+			const hostWorkingFrom = lazyCtx.transcript?.workingFromSeq ?? 1;
 
 			if (!state?.summary || upto <= 0) {
 				// Nothing summarized yet, nothing to prune. Let the host keep its own
 				// bounded window (and lean media refs) without returning `mutations.messages`.
-				// Track the newest path coordinate incrementally so `model:after` + `step:end`
-				// still measure messages appended after the model call.
-				if (lazyCtx.messages !== undefined) {
-					lastWindowUpto =
-						lazyCtx.messages.length > 0
-							? seqAt(lazyCtx.messages[lazyCtx.messages.length - 1], lazyCtx.messages.length - 1)
-							: undefined;
-				} else if (lazyCtx.transcript) {
-					const lastCall = await ctx.store.get<LastCall>(LAST_CALL_KEY);
-					const since = lastCall?.uptoSeq ?? 0;
-					const added = await readTail({ reader: lazyCtx.transcript }, since);
-					lastWindowUpto = added.at(-1)?.seq ?? lastCall?.uptoSeq;
-				} else {
-					lastWindowUpto = undefined;
-				}
+				await trackWindowHead(lazyCtx, hostWorkingFrom);
 				return undefined;
 			}
 
+			const summarySystem = `${hookCtx.system}\n\n<conversation-summary>\n${state.summary}\n</conversation-summary>`;
+
+			if (hostWorkingFrom > upto) {
+				// The host's working set already starts past the summarized prefix:
+				// omit `mutations.messages` so the host keeps its bounded window and
+				// lean R2 media refs untouched without round-tripping the conversation.
+				await trackWindowHead(lazyCtx, hostWorkingFrom);
+				return {
+					action: "continue" as const,
+					mutations: { system: summarySystem },
+				};
+			}
+
+			// Fallback when workingFromSeq has not been committed yet (e.g. mid-turn
+			// right after a `step:end` fold, or on older hosts without workingFromSeq).
 			const tail = await readTail({ reader: lazyCtx.transcript, messages: lazyCtx.messages }, upto);
 			lastWindowUpto = tail.at(-1)?.seq;
 			const window = tail.map((entry) => entry.message);
@@ -298,7 +367,7 @@ export default definePlugin({
 			return {
 				action: "continue" as const,
 				mutations: {
-					system: `${hookCtx.system}\n\n<conversation-summary>\n${state.summary}\n</conversation-summary>`,
+					system: summarySystem,
 					messages: window,
 				},
 			};
@@ -335,7 +404,12 @@ export default definePlugin({
 		const fold = async (
 			source: { reader?: TranscriptReader; messages?: Message[] },
 			opts: { force?: boolean; focus?: string } = {},
-		): Promise<{ folded: number; kept: number; uptoSeq: number } | null> => {
+		): Promise<{
+			folded: number;
+			kept: number;
+			uptoSeq: number;
+			nextWorkingFromSeq: number;
+		} | null> => {
 			const state = (await ctx.store.get<RollingState>(STATE_KEY)) ?? { summary: "" };
 			const upto = summarizedUpto(state);
 
@@ -355,6 +429,7 @@ export default definePlugin({
 			if (folded <= 0) return null; // nothing has aged out of the kept window yet
 			const toFold = tail.slice(0, folded);
 			const targetSeq = toFold[toFold.length - 1].seq;
+			const nextWorkingFromSeq = tail[folded].seq;
 
 			const conversation = toFold.map((entry) => renderMessage(entry.message)).join("\n");
 			const prior = state.summary ? `Existing summary so far:\n${state.summary}\n\n` : "";
@@ -402,7 +477,7 @@ export default definePlugin({
 			ctx.log.info(
 				`Compacted ${folded} message(s) up to seq ${targetSeq} (${trigger}); ${kept} recent message(s) stay verbatim`,
 			);
-			return { folded, kept, uptoSeq: targetSeq };
+			return { folded, kept, uptoSeq: targetSeq, nextWorkingFromSeq };
 		};
 
 		/**
@@ -410,31 +485,60 @@ export default definePlugin({
 		 * logged with its real cause, and automatic folds skip the rest of that
 		 * turn (each attempt is a billed model call) and try again next turn.
 		 * Without a turn id (older hosts) there is nothing to key the pause on.
+		 *
+		 * `commitWorkingFrom` is true at `turn:end` (a valid turn boundary where
+		 * `setWorkingFromSeq` is permitted) and false at `step:end` (mid-turn).
 		 */
-		const autoFold = async (hookCtx: { transcript?: TranscriptReader; turn?: HookTurnInfo }) => {
+		const autoFold = async (
+			hookCtx: { transcript?: TranscriptReader; turn?: HookTurnInfo },
+			commitWorkingFrom: boolean,
+		) => {
 			const turnId = hookCtx.turn?.turnId;
+			let outcome: {
+				folded: number;
+				kept: number;
+				uptoSeq: number;
+				nextWorkingFromSeq: number;
+			} | null = null;
 			try {
 				const state = await ctx.store.get<RollingState>(STATE_KEY);
-				if (turnId !== undefined && state?.failedTurnId === turnId) return;
-				await fold({ reader: hookCtx.transcript ?? lastReader, messages: lastMessages });
+				if (turnId === undefined || state?.failedTurnId !== turnId) {
+					outcome = await fold({
+						reader: hookCtx.transcript ?? lastReader,
+						messages: lastMessages,
+					});
+				}
 			} catch (error) {
 				ctx.log.warn(
 					`Memory compaction failed: ${errorText(error)}${turnId !== undefined ? " — retrying next turn" : ""}`,
 				);
-				if (turnId === undefined) return;
-				try {
-					const state = (await ctx.store.get<RollingState>(STATE_KEY)) ?? { summary: "" };
-					await ctx.store.set<RollingState>(STATE_KEY, { ...state, failedTurnId: turnId });
-				} catch {
-					// The warning above already reports the failure.
+				if (turnId !== undefined) {
+					try {
+						const state = (await ctx.store.get<RollingState>(STATE_KEY)) ?? { summary: "" };
+						await ctx.store.set<RollingState>(STATE_KEY, { ...state, failedTurnId: turnId });
+					} catch {
+						// The warning above already reports the failure.
+					}
+				}
+			}
+			if (!commitWorkingFrom) return;
+			// Commit workingFromSeq for either a fold that just completed at turn:end
+			// OR an earlier mid-turn step:end fold (which could not write mid-turn).
+			if (outcome) {
+				await advanceWorkingFromSeq(hookCtx.transcript, outcome.nextWorkingFromSeq);
+			} else {
+				const state = await ctx.store.get<RollingState>(STATE_KEY);
+				const upto = state?.summary ? summarizedUpto(state) : 0;
+				if (upto > 0) {
+					await advanceWorkingFromSeq(hookCtx.transcript, upto + 1);
 				}
 			}
 		};
 
 		// Step boundaries too: a long agentic turn must not blow the window
 		// between turn ends. Cheap when under threshold (no model call).
-		ctx.hook(LifecycleEvent.StepEnd, autoFold);
-		ctx.hook(LifecycleEvent.TurnEnd, autoFold);
+		ctx.hook(LifecycleEvent.StepEnd, (hookCtx) => autoFold(hookCtx, false));
+		ctx.hook(LifecycleEvent.TurnEnd, (hookCtx) => autoFold(hookCtx, true));
 
 		// `/compact [focus]`: fold now, whatever the budget says or an earlier
 		// automatic failure. Runs outside a turn, so the history comes from the
@@ -455,6 +559,9 @@ export default definePlugin({
 					{ reader: commandCtx.transcript },
 					{ force: true, ...(focus ? { focus } : {}) },
 				);
+				if (outcome) {
+					await advanceWorkingFromSeq(commandCtx.transcript, outcome.nextWorkingFromSeq);
+				}
 				return {
 					reply: outcome
 						? `Compacted ${outcome.folded} message(s) into the summary; the last ${outcome.kept} stay verbatim.`
