@@ -1,5 +1,14 @@
 # @parel/sandbox-cloudflare
 
+## 0.2.25
+
+### Patch Changes
+
+- Updated dependencies [4a4d60f]
+- Updated dependencies [47fbb45]
+  - @parel/capability-sandbox@0.5.0
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.2.24
 
 ### Patch Changes

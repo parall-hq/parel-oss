@@ -1,6 +1,6 @@
 {
   "name": "@parel/channel-telegram",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "description": "PAREL channel connector for Telegram Bot API webhooks.",
   "keywords": [
     "parel",

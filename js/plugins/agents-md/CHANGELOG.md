@@ -1,5 +1,15 @@
 # @parel/agents-md
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [4a4d60f]
+- Updated dependencies [47fbb45]
+  - @parel/capability-sandbox@0.5.0
+  - @parel/plugin-sdk@0.20.0
+  - @parel/workspace@0.2.15
+
 ## 0.1.1
 
 ### Patch Changes

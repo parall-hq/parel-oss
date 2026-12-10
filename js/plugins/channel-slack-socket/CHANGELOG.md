@@ -1,5 +1,12 @@
 # @parel/channel-slack-socket
 
+## 0.3.19
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.3.18
 
 ### Patch Changes

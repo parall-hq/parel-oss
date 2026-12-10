@@ -1,5 +1,13 @@
 # @parel/process-tools
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+  - @parel/workspace@0.2.15
+
 ## 0.2.1
 
 ### Patch Changes

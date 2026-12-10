@@ -1,6 +1,6 @@
 {
   "name": "@parel/git-tools",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "description": "Workspace Git tools for PAREL coding agents.",
   "keywords": [
     "parel",

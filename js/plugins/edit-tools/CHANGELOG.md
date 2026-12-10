@@ -1,5 +1,13 @@
 # @parel/edit-tools
 
+## 0.1.27
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+  - @parel/workspace@0.2.15
+
 ## 0.1.26
 
 ### Patch Changes
