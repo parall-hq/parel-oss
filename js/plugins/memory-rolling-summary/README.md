@@ -41,9 +41,12 @@ compaction is logged with its cause and tried again next turn; `/compact
 The plugin declares `consumes.transcript: "lazy"`: on hosts that serve the
 transcript reader it pulls only the not-yet-summarized tail through
 `hookCtx.transcript.read({ fromSeq })` instead of receiving the whole history on
-every hook; on older hosts it falls back to the pushed `messages`. The persisted
-transcript is never modified — the plugin only shapes the per-call context
-window.
+every hook; on older hosts it falls back to the pushed `messages`. On hosts that
+support `transcript.setWorkingFromSeq()`, compaction commits the new working-set
+start coordinate at turn boundaries (`turn:end`, `turn:start` catch-up) and in
+`/compact` so subsequent steps skip folded history pages in storage and avoid
+returning `mutations.messages` on every `context:build`. The persisted
+append-only transcript is never modified or deleted.
 
 ## License
 
