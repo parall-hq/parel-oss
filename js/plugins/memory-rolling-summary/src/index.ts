@@ -268,17 +268,31 @@ export default definePlugin({
 
 			const state = await ctx.store.get<RollingState>(STATE_KEY);
 			const upto = state?.summary ? summarizedUpto(state) : 0;
+
+			if (!state?.summary || upto <= 0) {
+				// Nothing summarized yet, nothing to prune. Let the host keep its own
+				// bounded window (and lean media refs) without returning `mutations.messages`.
+				// Track the newest path coordinate incrementally so `model:after` + `step:end`
+				// still measure messages appended after the model call.
+				if (lazyCtx.messages !== undefined) {
+					lastWindowUpto =
+						lazyCtx.messages.length > 0
+							? seqAt(lazyCtx.messages[lazyCtx.messages.length - 1], lazyCtx.messages.length - 1)
+							: undefined;
+				} else if (lazyCtx.transcript) {
+					const lastCall = await ctx.store.get<LastCall>(LAST_CALL_KEY);
+					const since = lastCall?.uptoSeq ?? 0;
+					const added = await readTail({ reader: lazyCtx.transcript }, since);
+					lastWindowUpto = added.at(-1)?.seq ?? lastCall?.uptoSeq;
+				} else {
+					lastWindowUpto = undefined;
+				}
+				return undefined;
+			}
+
 			const tail = await readTail({ reader: lazyCtx.transcript, messages: lazyCtx.messages }, upto);
 			lastWindowUpto = tail.at(-1)?.seq;
 			const window = tail.map((entry) => entry.message);
-
-			if (!state?.summary || upto <= 0) {
-				// Nothing summarized yet, nothing to prune. A lazy host did not push
-				// `messages`, so the window is what we just read from the path.
-				return lazyCtx.messages === undefined
-					? { action: "continue" as const, mutations: { messages: window } }
-					: undefined;
-			}
 
 			// Drop the summarized prefix; keep the tail verbatim.
 			return {

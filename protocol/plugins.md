@@ -255,14 +255,16 @@ read history: hosts record which plugins still read it. Returning
 projected the same way on both surfaces (the newest media within the per-request
 item and byte budgets keep their bytes; older ones become text placeholders).
 
-Plugins whose hooks do not inspect inline media bytes can opt into
-`consumes.media: "omitted"` in `parel.plugin.json`. When **every** subscriber to
-a hook event (`context:build`, `model:before`) declares `consumes.media: "omitted"`,
-the host omits base64 media payloads across the plugin boundary using the public
-stub shape (`data: ""`, `dataOmitted: true`). If the hook mutates and returns
-messages, the host restores the original media payloads by part identity before
-calling the model provider — and fails closed if an omitted media part cannot be
-matched. Undeclared plugins continue receiving inline media bytes by default.
+Historical conversation hooks (`context:build`, `model:before`, etc.) and
+`hookCtx.transcript.read()` omit base64 media payloads by default across the
+plugin boundary using the public stub shape (`data: ""`, `dataOmitted: true`).
+If a hook mutates and returns messages, the host restores the original media
+payloads (or internal lean refs) by part identity before calling the model
+provider — and fails closed if an omitted media part cannot be matched. A
+plugin whose hooks genuinely inspect historical media bytes opts in with
+`consumes.media: "inline"` in `parel.plugin.json`. For `tool:after`, freshly
+produced tool media stays inline by default unless every subscriber to
+`tool:after` declares `consumes.media: "omitted"`.
 
 ## Hook Actions
 

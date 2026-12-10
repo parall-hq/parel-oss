@@ -111,7 +111,7 @@
     },
     "consumes": {
       "type": "object",
-      "description": "Opt-in consumption declarations. invocationContext:true lets this plugin receive the per-turn invocation context on its tool contexts (ToolHandlerContext). transcript:\"lazy\" declares that the plugin reads history through hookCtx.transcript by range instead of receiving the full messages array on every hook dispatch. media:\"omitted\" declares that the plugin's hooks do not require inline base64 media bytes (media parts arrive with data:\"\" and dataOmitted:true when every subscriber for the event opts in; the host restores media bytes before model calls and fails closed if an omitted part cannot be matched). Default off / inline.",
+      "description": "Consumption declarations. invocationContext:true lets this plugin receive the per-turn invocation context on its tool contexts (ToolHandlerContext). transcript:\"lazy\" declares that the plugin reads history through hookCtx.transcript by range instead of receiving the full messages array on every hook dispatch. media controls base64 media delivery to hooks and hookCtx.transcript.read(): historical hooks omit media bytes by default (data:\"\", dataOmitted:true) and restore original media before model calls (fail-closed on unmatched stubs); declare media:\"inline\" only if a hook inspects historical media bytes. For tool:after, freshly produced tool media stays inline unless every subscriber declares media:\"omitted\".",
       "properties": {
         "invocationContext": { "type": "boolean" },
         "transcript": { "type": "string", "enum": ["lazy"] },

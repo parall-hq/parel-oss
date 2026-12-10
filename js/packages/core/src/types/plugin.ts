@@ -192,11 +192,16 @@ export interface PluginManifest {
 		 */
 		transcript?: "lazy";
 		/**
-		 * `"omitted"`: this plugin's hooks do not require inline base64 media bytes.
-		 * When every subscriber to a hook event declares `"omitted"`, media parts
-		 * arrive with `{ data: "", dataOmitted: true }`; the host re-attaches the
-		 * original media bytes before model calls and fails closed if an omitted
-		 * part cannot be matched. Default is `"inline"`.
+		 * Controls whether media bytes cross into this plugin's hooks and
+		 * `hookCtx.transcript.read()`:
+		 * - Historical conversation hooks (`context:build`, `model:before`, etc.)
+		 *   and `hookCtx.transcript.read()` omit media bytes by default
+		 *   (`{ data: "", dataOmitted: true }`); the host re-attaches original
+		 *   media payloads/refs before model calls and fails closed if an omitted
+		 *   part cannot be matched. Declare `"inline"` only if a hook genuinely
+		 *   inspects historical media bytes.
+		 * - `tool:after` keeps freshly produced tool media inline by default
+		 *   unless every subscriber declares `"omitted"`.
 		 */
 		media?: "inline" | "omitted";
 	};
