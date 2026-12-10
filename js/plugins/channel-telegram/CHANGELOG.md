@@ -1,5 +1,12 @@
 # @parel/channel-telegram
 
+## 0.2.27
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.2.26
 
 ### Patch Changes

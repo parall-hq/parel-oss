@@ -1,5 +1,13 @@
 # @parel/memory-rolling-summary
 
+## 0.4.2
+
+### Patch Changes
+
+- c317827: Skip returning unchanged `mutations.messages` from `@parel/security-basic` and `@parel/memory-rolling-summary` (plus incremental `uptoSeq` tracking on lazy hosts before the first summary), and align `consumes.media` docs/schema with default media omission for historical hooks and `hookCtx.transcript.read()`.
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.4.1
 
 ### Patch Changes

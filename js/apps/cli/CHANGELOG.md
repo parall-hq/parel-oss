@@ -1,5 +1,14 @@
 # @parel/cli
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies [98bda12]
+- Updated dependencies [c317827]
+- Updated dependencies [47fbb45]
+  - @parel/core@0.23.0
+
 ## 0.7.3
 
 ### Patch Changes

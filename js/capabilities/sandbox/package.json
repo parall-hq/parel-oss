@@ -1,6 +1,6 @@
 {
   "name": "@parel/capability-sandbox",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Provider-neutral PAREL sandbox capability contract.",
   "keywords": [
     "parel",

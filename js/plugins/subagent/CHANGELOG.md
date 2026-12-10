@@ -1,5 +1,12 @@
 # @parel/subagent
 
+## 0.4.22
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.4.21
 
 ### Patch Changes

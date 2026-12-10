@@ -1,5 +1,12 @@
 # @parel/system-static
 
+## 0.0.35
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+
 ## 0.0.34
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @parel/filesystem-tools
 
+## 0.2.14
+
+### Patch Changes
+
+- Updated dependencies [47fbb45]
+  - @parel/plugin-sdk@0.20.0
+  - @parel/workspace@0.2.15
+
 ## 0.2.13
 
 ### Patch Changes

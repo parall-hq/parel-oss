@@ -1,6 +1,6 @@
 {
   "name": "@parel/security-basic",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "PAREL plugin for basic command and secret safety checks.",
   "keywords": [
     "parel",

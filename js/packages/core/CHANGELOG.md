@@ -1,5 +1,21 @@
 # @parel/core
 
+## 0.23.0
+
+### Minor Changes
+
+- 98bda12: feat(core): add opt-in consumes.media, runtime.toolTimeoutMs, and WS sync.truncated
+
+  - `PluginManifest.consumes.media` (`"inline" | "omitted"`): allows hook-subscribing plugins to declare that they do not need inline base64 media payloads, enabling hosts to omit media across the plugin boundary (`data: ""`, `dataOmitted: true`) when every subscriber for the event opts in.
+  - `RuntimeConfig.toolTimeoutMs`: optional per-tool execution timeout in milliseconds (minimum 1000, supports whole-value `${var:NAME}` references).
+  - WebSocket `sync` event schema: optional `truncated?: boolean` flag indicating older messages were omitted to stay within the transport frame budget.
+
+- 47fbb45: Add additive `workingFromSeq` working-set coordinate primitives to `TranscriptReader` (`workingFromSeq`, `setWorkingFromSeq`, `TranscriptReadRange.full`) and `ExecutionSnapshotPointers.workingFromSeq`, plus protocol documentation in `protocol/plugins.md`.
+
+### Patch Changes
+
+- c317827: Skip returning unchanged `mutations.messages` from `@parel/security-basic` and `@parel/memory-rolling-summary` (plus incremental `uptoSeq` tracking on lazy hosts before the first summary), and align `consumes.media` docs/schema with default media omission for historical hooks and `hookCtx.transcript.read()`.
+
 ## 0.22.0
 
 ### Minor Changes

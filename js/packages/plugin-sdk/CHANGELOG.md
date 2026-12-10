@@ -1,5 +1,18 @@
 # @parel/plugin-sdk
 
+## 0.20.0
+
+### Minor Changes
+
+- 47fbb45: Add additive `workingFromSeq` working-set coordinate primitives to `TranscriptReader` (`workingFromSeq`, `setWorkingFromSeq`, `TranscriptReadRange.full`) and `ExecutionSnapshotPointers.workingFromSeq`, plus protocol documentation in `protocol/plugins.md`.
+
+### Patch Changes
+
+- Updated dependencies [98bda12]
+- Updated dependencies [c317827]
+- Updated dependencies [47fbb45]
+  - @parel/core@0.23.0
+
 ## 0.19.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@parel/sandbox-vercel",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "description": "PAREL sandbox capability provider plugin for Vercel Sandbox.",
   "keywords": [
     "parel",
