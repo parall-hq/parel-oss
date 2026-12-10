@@ -118,26 +118,48 @@ export interface HookEventMap {
 
 // --- Typed HookContext ---
 
-/** Inclusive path-coordinate range for a transcript read; every field optional (default: the whole path). */
+/** Inclusive path-coordinate range for a transcript read; every field optional. */
 export interface TranscriptReadRange {
 	fromSeq?: number;
 	toSeq?: number;
 	limit?: number;
+	/** Read from seq 1 even when `workingFromSeq` is > 1. */
+	full?: boolean;
+}
+
+/** Outcome of updating a session's `workingFromSeq` working-set boundary. */
+export interface WorkingFromResult {
+	/** Path coordinate at which the mark was appended. */
+	atSeq: number;
+	/** Effective inclusive starting coordinate of the default working set. */
+	workingFromSeq: number;
 }
 
 /**
- * Read-only handle over the session's transcript path, delivered on hook
- * contexts as `hookCtx.transcript`. It is the hook's INPUT, not a capability:
- * the host owns the rows (and where they live); a plugin only ever reads. A
- * plugin that declares `consumes.transcript: "lazy"` pulls what it needs here
- * instead of receiving the step's recent history as `messages` on every
- * dispatch. An unranged `read()` returns the whole path.
- * `generation` moves only when the live tail was rewritten (never on ordinary
- * appends), so a caching plugin knows when to drop its copy.
+ * Handle over the session's append-only transcript path, delivered on hook and
+ * command contexts as `transcript`. The host owns the rows (and where they
+ * live); history is strictly append-only and never deleted.
+ *
+ * `workingFromSeq` (default `1`) is the inclusive coordinate where the default
+ * working set starts: nodes below it remain permanently in the transcript and
+ * are still readable with `read({ full: true })` or an explicit `fromSeq`, but
+ * are excluded from default step projection and unranged `read()`.
+ *
+ * `generation` moves only when the live tail was rewritten or `workingFromSeq`
+ * changed (never on ordinary appends), so a caching plugin knows when to drop
+ * its copy.
  */
 export interface TranscriptReader {
 	read(range?: TranscriptReadRange): Promise<Message[]>;
 	readonly generation: number;
+	/** Inclusive path coordinate where the default working set starts (default `1`). */
+	readonly workingFromSeq?: number;
+	/**
+	 * Set the default working-set start coordinate (`1 <= fromSeq <= headSeq + 1`).
+	 * Allowed only at turn boundaries (`turn:start`, `turn:end`) and slash
+	 * commands; rejects coordinates landing on an orphaned `tool` message.
+	 */
+	setWorkingFromSeq?(fromSeq: number): Promise<WorkingFromResult>;
 }
 
 /**

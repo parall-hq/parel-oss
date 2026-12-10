@@ -243,17 +243,32 @@ the plugin could duplicate external actions.
 | `checkpoint` | Checkpoint created. |
 | `error` | Runtime error observed. |
 
-### `context:build` history
+### `context:build` history and `workingFromSeq`
 
-`hookCtx.messages` on `context:build` carries the step's **recent** history —
-the host's window (bounded by the model's context window, up to 8 MiB of the
-transcript) — not the whole transcript. A plugin that needs older history reads
-it through `hookCtx.transcript.read({ fromSeq, toSeq, limit })`; an unranged
-`read()` returns the whole path. `hookCtx.messages` is deprecated as a way to
+`hookCtx.messages` on `context:build` carries the step's working history —
+starting at `hookCtx.transcript.workingFromSeq` (default `1`) and bounded by
+the host's memory safety cap (by default up to 8 MiB of the transcript) — not
+necessarily the entire append-only transcript. A plugin that needs history
+outside the working set reads it through
+`hookCtx.transcript.read({ fromSeq, toSeq, limit, full })`. An unranged `read()`
+reads from `workingFromSeq` (which equals `1` unless a plugin advanced it);
+passing `{ full: true }` or an explicit `{ fromSeq: 1 }` reads from the start
+of the append-only transcript. `hookCtx.messages` is deprecated as a way to
 read history: hosts record which plugins still read it. Returning
 `mutations.messages` to shape what the model sees is unchanged. Media is
 projected the same way on both surfaces (the newest media within the per-request
 item and byte budgets keep their bytes; older ones become text placeholders).
+
+At turn boundaries (`turn:start`, `turn:end`) and inside slash commands, a
+policy plugin (compaction, sliding-window, `/clear`, stage handoff, etc.) may
+move the default working-set starting coordinate via
+`transcript.setWorkingFromSeq(fromSeq)` (`1 <= fromSeq <= headSeq + 1`). Nodes
+below `workingFromSeq` remain permanently in the append-only transcript (still
+served by `GET /sessions/:id/messages`, replay, and explicit full reads), while
+subsequent steps and unranged `read()` calls load only `seq >= workingFromSeq`.
+The host rejects coordinates landing on an orphaned `tool` message, preserves
+the append-only mark history across forks/time-travel, and keeps policy
+semantics (such as summaries) entirely inside plugins.
 
 Historical conversation hooks (`context:build`, `model:before`, etc.) and
 `hookCtx.transcript.read()` omit base64 media payloads by default across the
