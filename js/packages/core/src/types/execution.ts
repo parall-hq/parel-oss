@@ -31,6 +31,7 @@ export interface ExecutionSnapshotPolicy {
 export interface ExecutionSnapshotPointers {
 	checkpointId?: string;
 	messageSeqEnd?: number;
+	workingFromSeq?: number;
 	turnId?: string;
 	stepNumber?: number;
 	eventSeq?: number;

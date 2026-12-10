@@ -103,6 +103,7 @@ export type {
 	ToolSchedulingMode,
 	TranscriptReader,
 	TranscriptReadRange,
+	WorkingFromResult,
 } from "@parel/core";
 export {
 	findProviderArtifact,
