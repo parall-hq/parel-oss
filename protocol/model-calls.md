@@ -65,8 +65,9 @@ present. Deploy the receiver's compatibility change before upgrading the sender.
 Without an explicit format, `openai` uses its native format; `openai-compatible`
 preserves its historical `openrouter` format. No URL or model-name inference is
 performed. A native-compatible endpoint, even with a GPT model name, should set
-`parameterDialect: openai`. Responses and Anthropic use their own API fields;
-Chat Completions dialect selection does not override them.
+`parameterDialect: openai`. Responses, Anthropic and Gemini generateContent use
+their own API fields; Chat Completions dialect selection does not override them
+(a `parameterDialect` on a `google` or `google-compatible` model is ignored).
 
 ## Output limit
 
@@ -78,6 +79,9 @@ included. PAREL sends the first of these that applies:
 | A per-call limit (a plugin's own model call) | `max_tokens` | The dialect's output-limit field; `max_output_tokens` on Responses |
 | `model.config.maxTokens` | `max_tokens` | Same |
 | Neither | The model's own maximum, from the endpoint's model list; 8192 when that can't be read | No limit: the provider's default applies (on OpenAI, the model's own maximum) |
+
+Gemini generateContent (`google`, `google-compatible`) follows the Chat Completions
+column: `generationConfig.maxOutputTokens`, and no limit when neither is set.
 
 The model's own maximum is read the first time the runtime uses a model on an
 endpoint and then remembered: `max_tokens` from Anthropic's
@@ -106,6 +110,14 @@ on what the agent configured, never on the model name:
 A budget stands for the first level whose budget covers it: low 4096, medium
 8192, high 16384, xhigh 32768, max 65536 (above 32768 is max).
 
+Gemini generateContent (`google`, `google-compatible`) asks for
+`generationConfig.thinkingConfig: {includeThoughts: true, thinkingLevel}`, by
+level: `minimal` and `low` → `LOW`, `medium` → `MEDIUM`, `high` → `HIGH`,
+`xhigh` and `max` → `XHIGH`; a budget alone gets the level it stands for. It
+never sends `thinkingBudget` or `MINIMAL`, which current Gemini models reject.
+With reasoning off, no `thinkingConfig` is sent. Thought summaries (parts with
+`thought: true`) become `reasoning` parts, never text.
+
 `model.config.thinkingMode` (Anthropic) overrides that choice: `enabled` asks
 for manual thinking with `thinking.budget_tokens`, taking a missing budget from
 the level (the same table); `adaptive` is the default above; `disabled` turns
@@ -133,12 +145,16 @@ and in order, and returns it only in the field it came from:
 | `openai` / `openai_reasoning_item` | Responses | The reasoning item, unchanged | Any Responses request (`same_provider`) |
 | `openai` / `openai_response_item_id` | Responses | The item's `id` | Any Responses request (`same_provider`) |
 | `openrouter` / `openrouter_reasoning_details` | Chat Completions that return `reasoning_details` (OpenRouter) | `reasoning_details` on that assistant message | The same endpoint and model only (`same_provider_model`) |
+| `google` / `google_thought_signature` | Gemini generateContent | `thoughtSignature` on the part it came on: the same function call or text part; a thought part's, or one on an empty part, goes back as a text-less part in its place | The same endpoint and model only (`same_provider_model`) |
 
 - Anthropic and OpenAI document that their APIs drop reasoning state the target
   model cannot use, so that state goes to every request of the same API,
   including after a model switch.
 - A translating gateway cannot say what its upstream does with another model's
   state, so OpenRouter's stays with the endpoint and model that produced it.
+  Gemini thought signatures do too: gateways wrap them in their own format.
+  Of parallel function calls Gemini signs only the first; the others go back
+  unsigned, as they came.
   Only formats verified end to end are kept; currently Gemini's
   (`format: google-gemini-v1`), which carries its thought signatures.
 - Reasoning without state that may go to the request (another provider's, or a

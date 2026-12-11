@@ -69,9 +69,10 @@ beforehand: `parel capabilities doctor ./agent.yaml`.
 
 ### Other model providers
 
-`model` picks the provider: `anthropic`, `openai`, `openai-responses`, or
-`openai-compatible` / `anthropic-compatible` for any endpoint that speaks those
-APIs. DeepSeek, for example:
+`model` picks the provider: `anthropic`, `openai`, `openai-responses`, `google`
+(the Gemini API), or `openai-compatible` / `anthropic-compatible` /
+`google-compatible` for any endpoint that speaks those APIs (OpenAI Chat
+Completions, Anthropic Messages, Gemini generateContent). DeepSeek, for example:
 
 ```yaml
 model:
