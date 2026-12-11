@@ -36,7 +36,9 @@ export interface SandboxFileStat {
 export interface SandboxReadFileOptions {
 	encoding?: SandboxFileEncoding;
 	offset?: number;
+	/** Maximum raw bytes to read from the underlying file before stopping. */
 	limit?: number;
+	/** Maximum decoded characters to return (UTF-8 text reads). */
 	maxChars?: number;
 }
 
@@ -191,6 +193,7 @@ export interface SandboxFilesystemView {
 	writeFile(path: string, content: string): Promise<void>;
 	exists(path: string): Promise<boolean>;
 	listDir(path: string): Promise<string[]>;
+	stat?(path: string): Promise<SandboxFileStat>;
 }
 
 export interface SandboxExecView {
@@ -304,6 +307,14 @@ export function createSandboxCapabilityViews(
 		async exists(path) {
 			const fs = requireFs();
 			if (fs.exists) return fs.exists(path);
+			if (fs.stat) {
+				try {
+					await fs.stat(path);
+					return true;
+				} catch {
+					return false;
+				}
+			}
 			try {
 				await fs.readFile(path);
 				return true;
@@ -314,6 +325,17 @@ export function createSandboxCapabilityViews(
 		async listDir(path) {
 			return (await requireFs().listDir(path)).map((entry) => entry.name);
 		},
+		...(capability.fs?.stat
+			? {
+					async stat(path: string): Promise<SandboxFileStat> {
+						const fs = requireFs();
+						if (!fs.stat) {
+							throw new Error(`Sandbox provider ${capability.provider} does not support stat`);
+						}
+						return fs.stat(path);
+					},
+				}
+			: {}),
 	};
 
 	const exec: SandboxExecView = {
