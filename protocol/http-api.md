@@ -147,16 +147,15 @@ observed. They do not undo an external operation that has already started.
 
 ## Rate Limits
 
-Requests are counted per minute in a fixed window: 6000 per IP and 1200 per API
-key. Going over either returns `429` with code `rate_limited`. Separately, while
-25 of a workspace's sessions are running, starting another session returns
-`429`.
+Requests are counted per minute: 6000 per IP and 1200 per API key. Counts are
+kept at each Cloudflare location, so the limit is approximate rather than one
+exact global counter. Going over either returns `429` with code `rate_limited`.
+Separately, while 25 of a workspace's sessions are running, starting another
+session returns `429`.
 
 | Header | Meaning |
 | --- | --- |
 | `X-RateLimit-Limit` | The limit that applies: 1200 with an API key, 6000 per IP without. |
-| `X-RateLimit-Remaining` | Requests left in this window (the lower of the two counters). |
-| `X-RateLimit-Reset` | When the window resets, in Unix seconds. |
 
 ## Health
 
@@ -556,7 +555,7 @@ no longer kept.
 | --- | --- | --- |
 | `GET` | `/sessions/{sessionId}/events` | A session's events in order. Query: `since_seq`, `limit` (≤ 5000, default 500). |
 | `GET` | `/sessions/{sessionId}/steps` | What each step did: `model_reasoning`, `model_text`, `tool_call`, `tool_result`, and `turn_failed` records. Query: `since_seq`, `limit` (≤ 1000, default 200); same paging as events. |
-| `GET` | `/sessions/{sessionId}/logs` | Detailed execution logs, including full model inputs. Retained for 14 days, at most the newest 2000 per session; export anything you need to keep longer. |
+| `GET` | `/sessions/{sessionId}/logs` | Detailed execution logs, including full model inputs, oldest first. Kept for the life of the session. Returns the newest 2000 by default; query `limit` (≤ 2000) and `before` (a log `id`) page back through older ones. |
 | `GET` | `/sessions/{sessionId}/trace` | The transcript with timing spans, as the console's trace view shows it. |
 | `GET` | `/sessions/{sessionId}/runtime/spans` | Timing spans. Query: `since_seq`, `limit` (≤ 5000), `turn_id`, `name`. |
 | `GET` | `/sessions/{sessionId}/otel` | The session's spans as OpenTelemetry (OTLP/JSON), to load into your own tracing tool. |
