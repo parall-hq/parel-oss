@@ -133,6 +133,38 @@ describe("@parel/process-tools", () => {
 		});
 	});
 
+	it("passes the turn's invocation context to the process capability", async () => {
+		const h = makeHarness({ root: "/workspace/acme" });
+		await processToolsPlugin.setup(h.ctx);
+		const invocationContext = {
+			inputId: "in_1",
+			turnId: "turn_1",
+			context: { CHANNEL_ID: "c_1" },
+		};
+
+		await h.tools
+			.get("workspace_start_process")
+			?.handler({ command: "pnpm dev" }, { invocationContext } as never);
+
+		expect(h.start).toHaveBeenCalledWith("pnpm dev", {
+			cwd: "/workspace/acme",
+			invocation: invocationContext,
+		});
+	});
+
+	it("leaves the invocation out when the tool call has none", async () => {
+		const h = makeHarness();
+		await processToolsPlugin.setup(h.ctx);
+
+		await h.tools.get("workspace_start_process")?.handler({ command: "pnpm dev" }, {} as never);
+
+		expect(h.start.mock.calls[0]?.[1]).not.toHaveProperty("invocation");
+	});
+
+	it("declares it consumes invocation context", () => {
+		expect(processToolsPlugin.consumes?.invocationContext).toBe(true);
+	});
+
 	it("lists, tails, and stops processes", async () => {
 		const h = makeHarness();
 		await processToolsPlugin.setup(h.ctx);

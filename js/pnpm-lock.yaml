@@ -54,6 +54,10 @@ importers:
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@25.9.1)(vite@7.3.3(@types/node@25.9.1)(tsx@4.22.3)(yaml@2.9.0))
 
   capabilities/sandbox:
+    dependencies:
+      '@parel/core':
+        specifier: workspace:*
+        version: link:../../packages/core
     devDependencies:
       tsup:
         specifier: ^8.0.0

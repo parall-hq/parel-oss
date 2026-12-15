@@ -9,6 +9,9 @@
   "requires": {
     "capabilities": ["workspace", "process"]
   },
+  "consumes": {
+    "invocationContext": true
+  },
   "execution": {
     "snapshot": {
       "store": "reset",

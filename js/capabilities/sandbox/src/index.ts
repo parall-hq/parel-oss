@@ -1,3 +1,5 @@
+import type { InvocationContext } from "@parel/core";
+
 export const PAREL_SANDBOX_CAPABILITY = "parel.sandbox";
 
 export type SandboxCommand = readonly [program: string, ...args: string[]];
@@ -215,11 +217,22 @@ export interface SandboxProcessTailResult {
 	stderrPath: string;
 }
 
+export interface SandboxProcessStartOptions {
+	cwd?: string;
+	envs?: Record<string, string>;
+	timeoutMs?: number;
+	/**
+	 * Invocation context of the tool call that started the process. A provider
+	 * may apply it the way it applies a foreground command's context (e.g. merge
+	 * `context` into the process env), and its `turnId` / `inputId` tell which
+	 * turn started the process. Absent when the caller has none; a provider that
+	 * ignores it starts the process exactly as before.
+	 */
+	invocation?: InvocationContext;
+}
+
 export interface SandboxProcessView {
-	start(
-		command: string,
-		opts?: { cwd?: string; envs?: Record<string, string>; timeoutMs?: number },
-	): Promise<SandboxProcessRecord>;
+	start(command: string, opts?: SandboxProcessStartOptions): Promise<SandboxProcessRecord>;
 	list(): Promise<SandboxProcessRecord[]>;
 	tail(processId: string, opts?: { maxBytes?: number }): Promise<SandboxProcessTailResult>;
 	stop(processId: string): Promise<{ stopped: boolean; process: SandboxProcessRecord }>;
