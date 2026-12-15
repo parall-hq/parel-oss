@@ -1,10 +1,13 @@
 import {
 	definePlugin,
+	type InvocationContext,
 	type LifecycleEvent,
+	type ParelPlugin,
 	type ToolContentRef,
 	type ToolOutput,
 } from "@parel/plugin-sdk";
 import { WORKSPACE_CAPABILITY, type WorkspaceCapability } from "@parel/workspace";
+import manifest from "../parel.plugin.json" with { type: "json" };
 
 export interface ProcessHandle {
 	id: string;
@@ -27,7 +30,13 @@ export interface ProcessTail {
 export interface ProcessCapability {
 	start(
 		command: string,
-		opts?: { cwd?: string; envs?: Record<string, string>; timeoutMs?: number },
+		opts?: {
+			cwd?: string;
+			envs?: Record<string, string>;
+			timeoutMs?: number;
+			/** Invocation context of the tool call that started the process, when it has one. */
+			invocation?: InvocationContext;
+		},
 	): Promise<ProcessHandle>;
 	list(): Promise<ProcessHandle[]>;
 	tail(processId: string, opts?: { maxBytes?: number }): Promise<ProcessTail>;
@@ -104,6 +113,9 @@ export default definePlugin({
 	version: "0.1.0",
 	provides: { tools: true },
 	requires: { capabilities: [WORKSPACE_CAPABILITY, "process"] },
+	// Receives the per-turn invocation context, which it hands to the process
+	// capability so a background process gets what a foreground command gets.
+	consumes: manifest.consumes as ParelPlugin["consumes"],
 
 	async setup(ctx) {
 		const workspace = ctx.require<WorkspaceCapability>(WORKSPACE_CAPABILITY);
@@ -130,12 +142,13 @@ export default definePlugin({
 				},
 				scheduling: { defaultMode: "exclusive" },
 			},
-			async (params: StartProcessParams): Promise<ToolOutput> => {
+			async (params: StartProcessParams, toolCtx): Promise<ToolOutput> => {
 				const command = requiredString(params.command, "command");
 				const cwd = await resolveCwd(params.path);
 				const process = await processes.start(command, {
 					cwd: cwd.absolute,
 					...(numericParam(params.timeoutMs) ? { timeoutMs: numericParam(params.timeoutMs) } : {}),
+					...(toolCtx.invocationContext ? { invocation: toolCtx.invocationContext } : {}),
 				});
 				return {
 					content: [
