@@ -1,5 +1,12 @@
 # @parel/sandbox-e2b
 
+## 0.9.3
+
+### Patch Changes
+
+- Updated dependencies [d64bf49]
+  - @parel/capability-sandbox@0.6.0
+
 ## 0.9.2
 
 ### Patch Changes
