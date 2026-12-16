@@ -1,5 +1,12 @@
 # @parel/sandbox-modal
 
+## 0.3.16
+
+### Patch Changes
+
+- Updated dependencies [d64bf49]
+  - @parel/capability-sandbox@0.6.0
+
 ## 0.3.15
 
 ### Patch Changes

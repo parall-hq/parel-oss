@@ -1,5 +1,12 @@
 # @parel/agents-md
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [d64bf49]
+  - @parel/capability-sandbox@0.6.0
+
 ## 0.1.2
 
 ### Patch Changes
