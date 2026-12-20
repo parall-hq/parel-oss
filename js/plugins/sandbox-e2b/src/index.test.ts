@@ -1885,6 +1885,112 @@ describe("config.sandboxId (externally managed sandbox)", () => {
 	});
 });
 
+// config.domain: another service that speaks the E2B API. Every SDK call has to
+// carry it — one that doesn't would send the API key to E2B's own service.
+describe("config.domain (E2B-compatible services)", () => {
+	const DOMAIN = "sandbox.example.com";
+	// Keys of other services need not look like `e2b_<hex>`, which the SDK would
+	// otherwise reject before sending the request.
+	const DOMAIN_CONNECTION = { apiKey: "test-key", domain: DOMAIN, validateApiKey: false };
+
+	beforeEach(() => {
+		sandboxMock.create.mockReset();
+		sandboxMock.connect.mockReset();
+		sandboxMock.kill.mockReset();
+	});
+
+	// Create on session start, reconnect on resume, kill on session end: one
+	// session that reaches all three static SDK calls.
+	async function runSession(config: Record<string, unknown>) {
+		sandboxMock.create.mockResolvedValue(makeSandbox());
+		sandboxMock.connect.mockResolvedValue(makeSandbox());
+		sandboxMock.kill.mockResolvedValue(true);
+		const h = makeHarness({ apiKey: "test-key", ...config });
+		await sandboxE2bPlugin.setup(h.ctx);
+		await h.hooks.get(LifecycleEvent.SessionStart)?.();
+		await h.hooks.get(LifecycleEvent.SessionResume)?.();
+		await h.hooks.get(LifecycleEvent.SessionEnd)?.();
+	}
+
+	// Exact option objects: an unset domain must add no key at all, not even
+	// `domain: undefined`.
+	it.each([
+		["left out", {}],
+		["null", { domain: null }],
+		["empty", { domain: "" }],
+		["only spaces", { domain: "  " }],
+	])("%s: create, connect and kill get the same options as before", async (_case, config) => {
+		await runSession(config);
+		expect(sandboxMock.create.mock.calls).toStrictEqual([
+			["base", { apiKey: "test-key", timeoutMs: 300_000, envs: {}, metadata: {} }],
+		]);
+		expect(sandboxMock.connect.mock.calls).toStrictEqual([["sbx_1", CONNECT_OPTS]]);
+		expect(sandboxMock.kill.mock.calls).toStrictEqual([["sbx_1", { apiKey: "test-key" }]]);
+	});
+
+	it.each([
+		DOMAIN,
+		`  ${DOMAIN}\n`,
+	])("%j: create, connect and kill all carry it", async (domain) => {
+		await runSession({ domain });
+		expect(sandboxMock.create.mock.calls).toStrictEqual([
+			["base", { ...DOMAIN_CONNECTION, timeoutMs: 300_000, envs: {}, metadata: {} }],
+		]);
+		expect(sandboxMock.connect.mock.calls).toStrictEqual([
+			["sbx_1", { ...DOMAIN_CONNECTION, timeoutMs: 300_000 }],
+		]);
+		expect(sandboxMock.kill.mock.calls).toStrictEqual([["sbx_1", DOMAIN_CONNECTION]]);
+	});
+
+	it("connects to an external sandboxId on that domain", async () => {
+		sandboxMock.connect.mockResolvedValue(makeSandbox());
+		const h = makeHarness({ apiKey: "test-key", domain: DOMAIN, sandboxId: "sbx_ext" });
+		await sandboxE2bPlugin.setup(h.ctx);
+		await h.hooks.get(LifecycleEvent.SessionStart)?.();
+		expect(sandboxMock.connect.mock.calls).toStrictEqual([
+			["sbx_ext", { ...DOMAIN_CONNECTION, timeoutMs: 300_000 }],
+		]);
+		expect(sandboxMock.create).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"my-sandboxes.example.com",
+		"cn-east-1.sandbox.example.com",
+		"xn--fiqs8s.example",
+		"Sandbox.Example.COM",
+	])("accepts %s", async (domain) => {
+		await expect(sandboxE2bPlugin.setup(makeHarness({ domain }).ctx)).resolves.not.toThrow();
+	});
+
+	it.each([
+		["a protocol", "https://sandbox.example.com"],
+		["a path", "sandbox.example.com/v1"],
+		["a trailing slash", "sandbox.example.com/"],
+		["a query", "sandbox.example.com?x=1"],
+		["a port", "sandbox.example.com:8443"],
+		["credentials", "user@sandbox.example.com"],
+		["a space inside", "sandbox example.com"],
+		["a single label", "localhost"],
+		["an IP address", "10.0.0.1"],
+		["an empty label", "sandbox..example.com"],
+		["a trailing dot", "sandbox.example.com."],
+		["a label edged with a hyphen", "-sandbox.example.com"],
+		["a wildcard", "*.example.com"],
+		["an unresolved reference", "${var:SANDBOX_DOMAIN}"],
+		["a number", 42],
+		["a boolean", false],
+		["a list", ["sandbox.example.com"]],
+		["an object", { host: "sandbox.example.com" }],
+	])("rejects %s at setup instead of using E2B's own service", async (_case, domain) => {
+		const h = makeHarness({ apiKey: "test-key", domain });
+		await expect(sandboxE2bPlugin.setup(h.ctx)).rejects.toThrow(
+			`Invalid config.domain for @parel/sandbox-e2b: expected a bare domain name such as "sandbox.example.com" (no protocol, path or port), got ${JSON.stringify(domain)}`,
+		);
+		// Nothing was registered, so nothing can reach the wrong service.
+		expect(h.hooks.size + h.tools.size + h.provided.size).toBe(0);
+	});
+});
+
 // `timeout` is idle time before reclaim. E2B's timer does not restart on use:
 // reconnects set it to the configured timeout (see "reconnect rules"), and a
 // foreground command that could outlive what is left lengthens it first.
