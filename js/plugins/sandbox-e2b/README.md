@@ -75,7 +75,8 @@ plugins:
 - `domain` is a bare domain name. The E2B SDK reaches the API at
   `https://api.<domain>` and sandbox ports at `<port>-<sandboxId>.<domain>`
   (or under the domain the service returns for the sandbox), so leave out the
-  `api.` prefix. Spaces around the value are ignored.
+  `api.` prefix. Spaces around the value are ignored. A service that needs a
+  separate API URL, or tells sandboxes apart by URL path, is not supported.
 - A protocol, a path, a port, an IP address or a value that is not a string is
   an error when the plugin starts. The plugin never falls back to E2B's own
   service for an invalid value. An empty value is the same as leaving `domain`
@@ -83,8 +84,10 @@ plugins:
 - `apiKey` must be a key issued by that service; an E2B key does not work there.
   The key may have any format.
 - How much of the E2B API a service supports (persistence, ports, time limits) is
-  up to the service: check its documentation. The default template `base` may not
-  exist there; set `template` to one the service has.
+  up to the service: check its documentation. Two defaults often need a change:
+  the template `base` may not exist there (set `template` to one the service
+  has), and a service may only pause a sandbox together with its memory (with
+  `persistence: true`, also set `keepMemory: true`).
 - Sandboxes do not move between services. After you change `domain`, sessions
   start over in a new sandbox once the new service says it does not know the old
   one. The old sandbox stays on the old service until its timeout, or until you
