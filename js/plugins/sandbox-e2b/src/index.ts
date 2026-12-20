@@ -55,6 +55,29 @@ function isSandboxGone(err: unknown): boolean {
 	);
 }
 
+// Dot-separated DNS labels, the last one starting with a letter (so an IP address
+// does not pass: the SDK prefixes the value with `api.` and `<port>-<sandboxId>.`).
+const DOMAIN_PATTERN =
+	/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+/**
+ * `config.domain`: which E2B-compatible service to talk to. Blank means not set,
+ * like every other optional setting. Anything else that is not a bare domain name
+ * throws instead of falling back to E2B's own service, which would send the API
+ * key and the sandbox's files to the wrong place.
+ */
+function parseDomain(value: unknown): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value === "string") {
+		const domain = value.trim();
+		if (!domain) return undefined;
+		if (DOMAIN_PATTERN.test(domain)) return domain;
+	}
+	throw new Error(
+		`Invalid config.domain for @parel/sandbox-e2b: expected a bare domain name such as "sandbox.example.com" (no protocol, path or port), got ${JSON.stringify(value)}`,
+	);
+}
+
 /**
  * Flatten a per-turn invocation context into string env vars for a single command
  * execution. The platform only delivers structured context; turning it into env
@@ -343,6 +366,14 @@ export default definePlugin({
 		const keepMemory = ctx.config.keepMemory === true;
 
 		const apiKey = ctx.config.apiKey as string | undefined;
+		const domain = parseDomain(ctx.config.domain);
+		// Who to talk to and as whom: the one place this is assembled, spread into
+		// every static SDK call. A connected Sandbox keeps these options, so its own
+		// methods (connect, getHost, files, commands) reach the same service.
+		// validateApiKey: the pinned e2b 2.32.0 rejects any key that is not
+		// `e2b_<hex>` before sending a request (later releases dropped the check), but
+		// other services issue keys in their own format.
+		const connection = { apiKey, ...(domain ? { domain, validateApiKey: false } : {}) };
 		// Sandbox-level env vars injected at cold-start, persistent across every
 		// command in the sandbox (no per-command prefix needed) — lets the host
 		// hand the in-sandbox process its credentials/config at boot time.
@@ -427,8 +458,8 @@ export default definePlugin({
 			let s: Sandbox;
 			try {
 				s = await Sandbox.create(template, {
+					...connection,
 					timeoutMs: timeout,
-					apiKey,
 					envs,
 					metadata: sandboxMetadata(),
 					...(persistence
@@ -468,7 +499,7 @@ export default definePlugin({
 			let lastError: unknown;
 			for (let attempt = 1; attempt <= attempts; attempt++) {
 				try {
-					const s = await Sandbox.connect(sandboxId, { apiKey, timeoutMs: timeout });
+					const s = await Sandbox.connect(sandboxId, { ...connection, timeoutMs: timeout });
 					noteLifetime(s, timeout);
 					ctx.log.info(`Reconnected to E2B sandbox: ${sandboxId}`);
 					return s;
@@ -496,7 +527,7 @@ export default definePlugin({
 
 		async function killSandboxById(sandboxId: string): Promise<boolean> {
 			try {
-				await Sandbox.kill(sandboxId, { apiKey });
+				await Sandbox.kill(sandboxId, connection);
 				return true;
 			} catch (err: unknown) {
 				const msg = err instanceof Error ? err.message : "Unknown error";

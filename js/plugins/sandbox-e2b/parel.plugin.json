@@ -12,7 +12,7 @@
     },
     "secrets": {
       "apiKey": {
-        "description": "E2B API key (e2b.dev -> Settings -> API Keys)",
+        "description": "E2B API key (e2b.dev -> Settings -> API Keys), or the key issued by the service set in config.domain",
         "required": true
       }
     }
@@ -21,6 +21,7 @@
     "invocationContext": true
   },
   "config": {
+    "domain": "Optional domain of another service that speaks the E2B API, e.g. a self-hosted E2B (sandbox.example.com; the API is reached at https://api.<domain>). A bare domain name: a protocol, path or port is an error at startup. Empty or left out means E2B's own service. apiKey must be a key issued by that service; how much of the E2B API it supports is up to the service, see its docs.",
     "template": "Optional E2B sandbox template name (defaults to \"base\").",
     "timeout": "Optional idle time in milliseconds before E2B reclaims the sandbox — deletes it, or pauses it with persistence (defaults to 300000). Each step's reconnect sets the timer back to at least this, and a long foreground command lengthens it to cover the command. Not a per-command timeout — see commandTimeout.",
     "sandboxId": "Optional id of an existing E2B sandbox managed outside PAREL (e.g. ${var:SANDBOX_ID}). The plugin only connects to it: a missing sandbox is an error, never replaced, and stop/session end never kill it.",

@@ -28,7 +28,8 @@ plugins:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `apiKey` | required | Your E2B API key (e2b.dev → Settings → API Keys), as a `${NAME}` secret reference. |
+| `apiKey` | required | Your E2B API key (e2b.dev → Settings → API Keys), or the key issued by the service set in `domain`, as a `${NAME}` secret reference. |
+| `domain` | E2B's own service | Domain of another service that speaks the E2B API, such as a self-hosted E2B; see [E2B-compatible services](#e2b-compatible-services). |
 | `template` | `base` | E2B sandbox template name. |
 | `timeout` | `300000` | Idle time in milliseconds before E2B reclaims the sandbox: it is deleted (or paused, with `persistence`). Every step of a turn sets the timer back to at least `timeout`, and a long foreground command lengthens it to cover the command. Not a per-command timeout. |
 | `sandboxId` | none | Use an existing sandbox managed outside PAREL; see [Externally managed sandbox](#externally-managed-sandbox). |
@@ -57,6 +58,40 @@ deploy time (`secret_literal`) and fails the deploy when it is missing. Write a
 
 The value never lands in `agent.yaml`, in the stored config, or in API
 responses.
+
+## E2B-compatible services
+
+By default the plugin talks to E2B's own service. Set `domain` to use a
+self-hosted E2B, or another service that speaks the E2B API:
+
+```yaml
+plugins:
+  - plugin: sandbox-e2b
+    config:
+      domain: sandbox.example.com
+      apiKey: ${SANDBOX_API_KEY}
+```
+
+- `domain` is a bare domain name. The E2B SDK reaches the API at
+  `https://api.<domain>` and sandbox ports at `<port>-<sandboxId>.<domain>`
+  (or under the domain the service returns for the sandbox), so leave out the
+  `api.` prefix. Spaces around the value are ignored. A service that needs a
+  separate API URL, or tells sandboxes apart by URL path, is not supported.
+- A protocol, a path, a port, an IP address or a value that is not a string is
+  an error when the plugin starts. The plugin never falls back to E2B's own
+  service for an invalid value. An empty value is the same as leaving `domain`
+  out, so it does mean E2B's own service.
+- `apiKey` must be a key issued by that service; an E2B key does not work there.
+  The key may have any format.
+- How much of the E2B API a service supports (persistence, ports, time limits) is
+  up to the service: check its documentation. Two defaults often need a change:
+  the template `base` may not exist there (set `template` to one the service
+  has), and a service may only pause a sandbox together with its memory (with
+  `persistence: true`, also set `keepMemory: true`).
+- Sandboxes do not move between services. After you change `domain`, sessions
+  start over in a new sandbox once the new service says it does not know the old
+  one. The old sandbox stays on the old service until its timeout, or until you
+  delete it there if it was paused with `persistence`.
 
 ## Sandbox lifetime
 
