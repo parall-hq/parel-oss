@@ -189,7 +189,6 @@ describe("@parel/coding-agent bundle", () => {
 				root: "/workspace/repo",
 				baseDir: "/workspace",
 			},
-			"@parel/subagent": { mode: "async" },
 		};
 		const harness = makeBundleHarness(configs);
 

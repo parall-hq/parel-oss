@@ -1,7 +1,7 @@
 {
   "name": "@parel/subagent",
   "version": "0.4.22",
-  "description": "PAREL plugin for delegating work to subagents — synchronous inline delegation, plus asynchronous background spawning when the runtime provides the parel.runtime capability.",
+  "description": "PAREL plugin for delegating work to subagents: child sessions that run in the background and report back when they finish.",
   "keywords": [
     "parel",
     "ai-agents",
