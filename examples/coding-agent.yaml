@@ -40,5 +40,3 @@ plugins:
   - plugin: "@parel/port-tools"
   - plugin: "@parel/approval-tools"
   - plugin: "@parel/subagent"
-    config:
-      mode: async

@@ -1,8 +1,7 @@
 import {
-	type HookHandler,
-	type InputQueueItem,
-	LifecycleEvent,
-	type ModelGatewayAccess,
+	type Message,
+	type NormalizeContext,
+	type NormalizeHandler,
 	PAREL_RUNTIME_CAPABILITY,
 	type PluginContext,
 	type RuntimeControl,
@@ -13,79 +12,23 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import subagentPlugin from "./index.js";
 
-function fakeModel(text: string): ModelGatewayAccess {
-	return {
-		async *chat() {
-			yield { type: "text_delta" as const, text };
-			yield { type: "text_end" as const };
-		},
-		capabilities() {
-			return {
-				modelId: "fake",
-				provider: "fake",
-				maxContextTokens: 1000,
-				toolCalling: false,
-				parallelToolCalls: false,
-				streaming: true,
-				vision: false,
-				thinking: false,
-			};
-		},
-		listProviders() {
-			return ["fake"];
-		},
-	};
-}
-
-function fakeInputs(items: InputQueueItem[] = []) {
-	let store = [...items];
-	return {
-		drain(type: string) {
-			const matched = store.filter((i) => i.type === type);
-			store = store.filter((i) => i.type !== type);
-			return matched;
-		},
-		drainWhere(type: string, predicate: (item: InputQueueItem) => boolean) {
-			const matched: InputQueueItem[] = [];
-			const remaining: InputQueueItem[] = [];
-			for (const item of store) {
-				if (item.type === type && predicate(item)) {
-					matched.push(item);
-				} else {
-					remaining.push(item);
-				}
-			}
-			store = remaining;
-			return matched;
-		},
-		peek(type: string) {
-			return store.filter((i) => i.type === type);
-		},
-		push(item: Omit<InputQueueItem, "id" | "timestamp">) {
-			store.push({ ...item, id: `p${store.length}`, timestamp: 0 });
-		},
-	};
-}
-
 interface Harness {
 	ctx: PluginContext;
 	tools: Map<string, { def: ToolDefinition; handler: ToolHandler }>;
-	hooks: Map<string, HookHandler<LifecycleEvent>>;
+	hooks: string[];
+	normalizers: { types: string[]; handler: NormalizeHandler }[];
 }
 
 function makeHarness(opts: {
 	config?: Record<string, unknown>;
-	model?: ModelGatewayAccess;
 	runtime?: RuntimeControl;
-	inputs?: ReturnType<typeof fakeInputs>;
 }): Harness {
-	const hooks = new Map<string, HookHandler<LifecycleEvent>>();
+	const hooks: string[] = [];
+	const normalizers: Harness["normalizers"] = [];
 	const tools = new Map<string, { def: ToolDefinition; handler: ToolHandler }>();
 
 	const ctx = {
 		config: opts.config ?? {},
-		model: opts.model ?? fakeModel("ok"),
-		inputs: opts.inputs ?? fakeInputs(),
 		store: {} as PluginContext["store"],
 		log: { debug() {}, info() {}, warn() {}, error() {} },
 		require<T>(name: string): T {
@@ -95,14 +38,17 @@ function makeHarness(opts: {
 		tool(def: ToolDefinition, handler: ToolHandler) {
 			tools.set(def.name, { def, handler });
 		},
-		hook(event: string, handler: HookHandler<LifecycleEvent>) {
-			hooks.set(event, handler);
+		hook(event: string) {
+			hooks.push(event);
+		},
+		normalize(types: string[], handler: NormalizeHandler) {
+			normalizers.push({ types, handler });
 		},
 		provide() {},
 		interrupt() {},
 	} as unknown as PluginContext;
 
-	return { ctx, tools, hooks };
+	return { ctx, tools, hooks, normalizers };
 }
 
 function toolOf(h: Harness, name: string): ToolHandler {
@@ -125,164 +71,121 @@ const toolCtx = {
 	store: {},
 } as unknown as ToolHandlerContext;
 
+function spawningRuntime() {
+	const startChildSession = vi.fn().mockResolvedValue({
+		childInvocationId: "inv-1",
+		childSessionId: "child-1",
+	});
+	return { startChildSession, runtime: { startChildSession } as unknown as RuntimeControl };
+}
+
 describe("@parel/subagent", () => {
-	it("sync inline: returns the model's text", async () => {
-		const h = makeHarness({ model: fakeModel("delegated answer") });
-		await subagentPlugin.setup(h.ctx);
-		const result = await toolOf(h, "subagent")({ task: "do a thing" }, toolCtx);
-		expect(result).toBe("delegated answer");
-	});
-
-	it("rejects empty task", async () => {
-		const h = makeHarness({});
-		await subagentPlugin.setup(h.ctx);
-		const result = await toolOf(h, "subagent")({ task: "   " }, toolCtx);
-		expect(result).toContain("required");
-	});
-
-	it("async: spawns via runtime and returns an ack", async () => {
-		const startChildSession = vi.fn().mockResolvedValue({
-			childInvocationId: "inv-1",
-			childSessionId: "child-1",
-		});
-		const runtime = { startChildSession } as unknown as RuntimeControl;
+	it("starts a child session and returns at once", async () => {
+		const { startChildSession, runtime } = spawningRuntime();
 		const h = makeHarness({ runtime, config: { agent: "researcher" } });
 		await subagentPlugin.setup(h.ctx);
 
-		const result = await toolOf(h, "subagent")({ task: "research X", mode: "async" }, toolCtx);
+		const result = await toolOf(h, "subagent")({ task: "  research X " }, toolCtx);
+
 		expect(startChildSession).toHaveBeenCalledOnce();
 		const arg = startChildSession.mock.calls[0][0];
-		expect(arg.agent).toBe("researcher");
-		expect(arg.input).toBe("research X");
-		expect(arg.mode).toBe("async");
-		expect(typeof arg.idempotencyKey).toBe("string");
-		expect(arg.origin).toEqual({
-			parentTurnId: "turn-1",
-			parentStepId: "3",
-			parentToolCallId: "tc-1",
-			originPlugin: "@parel/subagent",
+		expect(arg).toMatchObject({
+			agent: "researcher",
+			mode: "async",
+			context: "fresh",
+			origin: {
+				parentTurnId: "turn-1",
+				parentStepId: "3",
+				parentToolCallId: "tc-1",
+				originPlugin: "@parel/subagent",
+			},
 		});
+		expect(typeof arg.idempotencyKey).toBe("string");
+		// The task first, as written; then where its answer goes.
+		expect(arg.input).toMatch(/^research X\n\nYou are working as a subagent\./);
+		expect(arg.input).toContain("delivered automatically");
+		expect(result).toContain("inv-1");
 		expect(result).toContain("child-1");
 	});
 
-	it("async fork: can spawn without an explicit child agent", async () => {
-		const startChildSession = vi.fn().mockResolvedValue({
-			childInvocationId: "inv-1",
-			childSessionId: "child-1",
-		});
-		const runtime = { startChildSession } as unknown as RuntimeControl;
+	it("rejects an empty task", async () => {
+		const { startChildSession, runtime } = spawningRuntime();
+		const h = makeHarness({ runtime, config: { agent: "a" } });
+		await subagentPlugin.setup(h.ctx);
+		expect(await toolOf(h, "subagent")({ task: "   " }, toolCtx)).toContain("required");
+		expect(startChildSession).not.toHaveBeenCalled();
+	});
+
+	it("needs to know which agent a fresh child runs; a fork runs the caller's", async () => {
+		const { startChildSession, runtime } = spawningRuntime();
 		const h = makeHarness({ runtime });
 		await subagentPlugin.setup(h.ctx);
 
-		const result = await toolOf(h, "subagent")(
-			{ task: "verify current change", mode: "async", context: "fork" },
-			toolCtx,
-		);
+		expect(await toolOf(h, "subagent")({ task: "x" }, toolCtx)).toContain("needs an 'agent'");
+		expect(startChildSession).not.toHaveBeenCalled();
 
-		expect(startChildSession).toHaveBeenCalledOnce();
+		const forked = await toolOf(h, "subagent")({ task: "x", context: "fork" }, toolCtx);
+		expect(forked).toContain("child-1");
 		const arg = startChildSession.mock.calls[0][0];
 		expect(arg.agent).toBeUndefined();
 		expect(arg.context).toBe("fork");
-		expect(result).toContain("child-1");
 	});
 
-	it("async without runtime falls back to sync inline", async () => {
-		const h = makeHarness({ model: fakeModel("fell back") });
-		await subagentPlugin.setup(h.ctx);
-		const result = await toolOf(h, "subagent")({ task: "x", mode: "async", agent: "r" }, toolCtx);
-		expect(result).toBe("fell back");
-	});
-
-	it("renders subagent async_callback inputs as <subagent_notification>", async () => {
-		const inputs = fakeInputs([
-			{
-				id: "i1",
-				type: "async_callback",
-				source: "runtime",
-				timestamp: 0,
-				payload: {
-					callbackKind: "subagent_result",
-					childSessionId: "child-1",
-					status: "completed",
-					summary: "found 3 things",
-				},
-			},
-			{
-				id: "i2",
-				type: "async_callback",
-				source: "runtime",
-				timestamp: 1,
-				payload: { callbackKind: "approval_result", summary: "ignored" },
-			},
-		]);
-		const h = makeHarness({ inputs });
-		await subagentPlugin.setup(h.ctx);
-		const hook = h.hooks.get(LifecycleEvent.ContextBuild);
-		expect(hook).toBeDefined();
-		const out = await hook?.({ messages: [], inputs } as never);
-		const messages = (out as { mutations: { messages: { parts: { text: string }[] }[] } }).mutations
-			.messages;
-		expect(messages).toHaveLength(1);
-		expect(messages[0].parts[0].text).toContain("<subagent_notification");
-		expect(messages[0].parts[0].text).toContain("found 3 things");
-		expect(inputs.peek("async_callback")).toHaveLength(1);
-		expect(inputs.peek("async_callback")[0].payload).toEqual({
-			callbackKind: "approval_result",
-			summary: "ignored",
+	it("reports a refused start instead of claiming one", async () => {
+		const startChildSession = vi.fn().mockRejectedValue(new Error("limit reached"));
+		const h = makeHarness({
+			runtime: { startChildSession } as unknown as RuntimeControl,
+			config: { agent: "a" },
 		});
+		await subagentPlugin.setup(h.ctx);
+		expect(await toolOf(h, "subagent")({ task: "x" }, toolCtx)).toBe(
+			"Failed to start subagent: limit reached",
+		);
 	});
 
-	it("keeps legacy subagent_result inputs compatible", async () => {
-		const inputs = fakeInputs([
-			{
-				id: "i1",
-				type: "subagent_result",
-				source: "runtime",
-				timestamp: 0,
-				payload: { childSessionId: "child-1", status: "completed", summary: "legacy result" },
-			},
-		]);
-		const h = makeHarness({ inputs });
+	it("every tool says so when the host has no parel.runtime", async () => {
+		const h = makeHarness({ config: { agent: "a" } });
 		await subagentPlugin.setup(h.ctx);
-		const hook = h.hooks.get(LifecycleEvent.ContextBuild);
-		const out = await hook?.({ messages: [], inputs } as never);
-		const messages = (out as { mutations: { messages: { parts: { text: string }[] }[] } }).mutations
-			.messages;
-		expect(messages[0].parts[0].text).toContain("legacy result");
+		const calls: Record<string, Record<string, unknown>> = {
+			subagent: { task: "x" },
+			subagent_status: { invocation_id: "inv-1" },
+			subagent_cancel: { invocation_id: "inv-1" },
+			subagent_signal: { invocation_id: "inv-1", message: "m" },
+		};
+		expect([...h.tools.keys()].sort()).toEqual(Object.keys(calls).sort());
+		for (const [name, params] of Object.entries(calls)) {
+			expect(await toolOf(h, name)(params, toolCtx)).toContain("parel.runtime");
+		}
 	});
 
-	it("preserves async_callback inputs for other callback kinds", async () => {
-		const inputs = fakeInputs([
-			{
-				id: "i1",
-				type: "async_callback",
-				source: "@parel/subagent",
-				timestamp: 0,
-				payload: {
-					callbackKind: "subagent_result",
-					childSessionId: "child-1",
-					status: "completed",
-					summary: "subagent result",
-				},
-			},
-			{
-				id: "i2",
-				type: "async_callback",
-				source: "@parel/approval",
-				timestamp: 0,
-				payload: { callbackKind: "approval_result", status: "approved" },
-			},
-		]);
-		const h = makeHarness({ inputs });
+	it("renders its own results at intake and leaves other callbacks alone", async () => {
+		const h = makeHarness({});
 		await subagentPlugin.setup(h.ctx);
-		const hook = h.hooks.get(LifecycleEvent.ContextBuild);
-		await hook?.({ messages: [], inputs } as never);
-		expect(inputs.peek("async_callback")).toEqual([
-			expect.objectContaining({
-				source: "@parel/approval",
-				payload: { callbackKind: "approval_result", status: "approved" },
-			}),
+		expect(h.normalizers.map((n) => n.types)).toEqual([["async_callback"]]);
+		const normalize = (payload: unknown) =>
+			h.normalizers[0].handler("async_callback", payload, {} as NormalizeContext);
+
+		const messages = (await normalize({
+			callbackKind: "subagent_result",
+			childSessionId: "child-1",
+			status: "completed",
+			summary: "found 3 things",
+		})) as Message[];
+		expect(messages).toEqual([
+			{
+				role: "user",
+				parts: [
+					{
+						type: "text",
+						text: '<subagent_notification session="child-1" status="completed">\nfound 3 things\n</subagent_notification>',
+						visibility: "chat",
+					},
+				],
+			},
 		]);
+		expect(await normalize({ callbackKind: "approval_result" })).toBeNull();
+		// No step hook: a result never surfaces inside a turn that is already running.
+		expect(h.hooks).toEqual([]);
 	});
 
 	it("subagent_status: reports child state via runtime.getChild", async () => {
@@ -315,13 +218,6 @@ describe("@parel/subagent", () => {
 		);
 		expect(signal).toContain("Signalled");
 		expect(signalChild).toHaveBeenCalledWith("inv-1", "focus on X");
-	});
-
-	it("control tools report clearly when no runtime is provided", async () => {
-		const h = makeHarness({}); // no runtime
-		await subagentPlugin.setup(h.ctx);
-		const result = await toolOf(h, "subagent_status")({ invocation_id: "inv-1" }, toolCtx);
-		expect(result).toContain("parel.runtime");
 	});
 
 	it("subagent_signal requires a message", async () => {

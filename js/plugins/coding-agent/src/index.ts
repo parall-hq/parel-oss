@@ -31,7 +31,7 @@ function buildProfile(config: CodingAgentConfig): string {
 
 	if (boolConfig(config.enableForkGuidance, true)) {
 		sections.push(
-			"Use forked subagents for independent investigation or review work when available. A fork should inherit the current workspace and conversation state; delegate only self-contained tasks.",
+			"Use forked subagents for independent investigation or review work when available. A fork inherits the workspace and the conversation up to the previous turn, not the current one; delegate only self-contained tasks.",
 		);
 	}
 	if (boolConfig(config.enableProcessGuidance, true)) {
