@@ -1,6 +1,6 @@
 {
   "name": "@parel/subagent",
-  "version": "0.4.22",
+  "version": "0.5.0",
   "description": "PAREL plugin for delegating work to subagents: child sessions that run in the background and report back when they finish.",
   "keywords": [
     "parel",
