@@ -90,7 +90,7 @@ export default definePlugin({
 			{
 				name: TOOL_NAME,
 				description:
-					"Start a subagent: a separate agent with its own tools that works on a task in the background. Returns at once; its final answer arrives later as a <subagent_notification>, in a new turn. Start independent tasks together and carry on with other work. When only their answers are left to wait for, end your turn: do not poll or sleep.",
+					"Start a subagent: a separate agent with its own tools that works on a task in the background. Returns at once. Its final answer reaches you as a <subagent_notification> in a new turn, which starts only after this turn ends, so you cannot see it in this turn. Start independent tasks together and carry on with other work. When only their answers are left to wait for, end your turn: do not poll or sleep.",
 				parameters: {
 					type: "object",
 					properties: {
@@ -143,7 +143,7 @@ export default definePlugin({
 						idempotencyKey: hashKey(`${agent ?? "parent"}\n${task}`),
 						...(origin ? { origin } : {}),
 					});
-					return `Started subagent (invocation ${handle.childInvocationId}, session ${handle.childSessionId}). Its answer will arrive as a <subagent_notification>.`;
+					return `Started subagent (invocation ${handle.childInvocationId}, session ${handle.childSessionId}). It works on its own now; its answer reaches you only after this turn ends, as a <subagent_notification> in a new turn. Until then you do not know what it found.`;
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					return `Failed to start subagent: ${msg}`;
