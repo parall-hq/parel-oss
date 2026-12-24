@@ -110,8 +110,9 @@ Rules:
   loader throws). Names are `[a-z][a-z0-9_-]*` and unique across the plugin graph.
 - Commands run at a turn boundary, never inside a turn: when the session is idle
   the command runs immediately; while a turn is running it waits in the input
-  queue in order with the messages around it. Delivery is at-least-once, so a
-  handler must tolerate re-execution.
+  queue in order with the messages around it. A command runs at most once: one cut
+  off before it finished (the host restarted) is reported as failed and not run
+  again, whatever it had done by then.
 - `CommandResult.reply` is shown to the user and never reaches the model or the
   transcript. `CommandResult.prompt` expands the command into the user message of
   a new turn. A handler that throws (or exceeds the host's execution budget) is
